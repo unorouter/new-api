@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -23,13 +24,13 @@ import (
 )
 
 // sanitizeTokenGroupMapping checks a token's per-model group mapping: valid
-// bounded JSON with sane price bands. A pinned group this account can no
-// longer use is dropped rather than refused: lanes rotate every sync, so a
-// stale pin is the normal state of an old token, and refusing the save locked
-// the owner out of the very edit that would remove it. An entry left with no
-// groups, no band and no auto flag is dropped with it, which sends that model
-// back to the token's base group.
-func sanitizeTokenGroupMapping(userId int, mappingJSON string) (string, error) {
+// bounded JSON with sane price bands. A newly added group this account cannot
+// use is dropped rather than refused. A group the token already pinned for that
+// model stays even while unusable: lanes go dormant and come back, saving the
+// key must not erase the owner's choice, and request time skips it meanwhile
+// (ResolveTokenPinForModel). An entry left with no groups, no band and no auto
+// flag is dropped, which sends that model back to the token's base group.
+func sanitizeTokenGroupMapping(userId int, mappingJSON string, previousJSON string) (string, error) {
 	mappingJSON = strings.TrimSpace(mappingJSON)
 	if mappingJSON == "" || mappingJSON == "{}" {
 		return "", nil
@@ -46,6 +47,7 @@ func sanitizeTokenGroupMapping(userId int, mappingJSON string) (string, error) {
 		return "", err
 	}
 	usable := service.GetUserUsableGroups(userGroup)
+	previous := service.ParseTokenGroupMapping(previousJSON)
 	for m, entry := range mapping {
 		if strings.TrimSpace(m) == "" {
 			return "", errors.New("group_mapping contains an empty model name")
@@ -76,10 +78,8 @@ func sanitizeTokenGroupMapping(userId int, mappingJSON string) (string, error) {
 				kept = append(kept, g)
 				continue
 			}
-			if _, ok := usable[g]; !ok {
-				continue
-			}
-			if !ratio_setting.ContainsGroupRatio(g) {
+			_, ok := usable[g]
+			if (!ok || !ratio_setting.ContainsGroupRatio(g)) && !slices.Contains(previous[m].Groups, g) {
 				continue
 			}
 			kept = append(kept, g)
@@ -374,7 +374,7 @@ func AddToken(c fuego.ContextWithBody[dto.CreateTokenRequest]) (dto.MessageRespo
 		common.SysLog("failed to generate token key: " + err.Error())
 		return dto.FailMsg("Failed to generate token")
 	}
-	groupMapping, err = sanitizeTokenGroupMapping(dto.UserID(c), groupMapping)
+	groupMapping, err = sanitizeTokenGroupMapping(dto.UserID(c), groupMapping, "")
 	if err != nil {
 		return dto.FailMsg(err.Error())
 	}
@@ -504,7 +504,7 @@ func UpdateToken(c fuego.Context[dto.UpdateTokenRequest, dto.StatusOnlyParams]) 
 		cleanToken.Status = token.Status
 	} else {
 		if token.GroupMapping != nil {
-			cleaned, err := sanitizeTokenGroupMapping(dto.UserID(c), *token.GroupMapping)
+			cleaned, err := sanitizeTokenGroupMapping(dto.UserID(c), *token.GroupMapping, cleanToken.GroupMapping)
 			if err != nil {
 				return dto.Fail[TokenResponse](err.Error())
 			}
