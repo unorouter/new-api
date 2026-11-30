@@ -36,8 +36,14 @@ func lanePromptCapKey(channelId int) string {
 
 // Only a LOWER ceiling replaces a stored one, so the compare and the write have
 // to be one step: two replicas learning different sizes at once would otherwise
-// race and the larger could win.
+// race and the larger could win. A refusal at or below a size the lane already
+// completed is capacity, not size (a7 sellers answer "too large" to 19 tokens
+// when busy), and learning it would pass the lane over for every prompt.
 const lanePromptCapScript = `
+local proven = tonumber(redis.call('GET', KEYS[2]) or '0')
+if proven >= tonumber(ARGV[1]) then
+  return 0
+end
 local cur = redis.call('GET', KEYS[1])
 if cur and tonumber(cur) <= tonumber(ARGV[1]) then
   return tonumber(cur)
@@ -51,7 +57,7 @@ func RecordLanePromptCap(channelId int, promptTokens int) {
 	}
 	if common.RedisEnabled {
 		err := common.RDB.Eval(context.Background(), lanePromptCapScript,
-			[]string{lanePromptCapKey(channelId)},
+			[]string{lanePromptCapKey(channelId), lanePromptProvenKey(channelId)},
 			promptTokens, int(lanePromptCapTTL.Seconds()),
 		).Err()
 		if err == nil {
@@ -139,9 +145,9 @@ func lanePromptStallsKey(channelId int) string {
 const lanePromptFitScript = `
 local p = tonumber(ARGV[1])
 local cap = tonumber(redis.call('GET', KEYS[1]) or '0')
-if cap > 0 and p >= cap then return 2 end
-if p < tonumber(ARGV[2]) then return 0 end
 local proven = tonumber(redis.call('GET', KEYS[2]) or '0')
+if cap > 0 and p >= cap and proven < cap then return 2 end
+if p < tonumber(ARGV[2]) then return 0 end
 if proven * 5 >= p * 4 then return 1 end
 local nth = tonumber(ARGV[3])
 local s = redis.call('ZRANGEBYSCORE', KEYS[3], '(' .. proven, '+inf', 'WITHSCORES', 'LIMIT', nth - 1, 1)
