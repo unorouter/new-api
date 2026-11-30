@@ -214,8 +214,11 @@ else
 end
 return redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', ARGV[1])`
 
+// Every size counts, not only long prompts: the proven size is also what voids
+// a refusal cap learned from a busy lane, and those lanes mostly serve under
+// LongPromptFloor.
 func RecordLanePromptServed(channelId int, promptTokens int) int {
-	if promptTokens < LongPromptFloor || !common.RedisEnabled {
+	if promptTokens <= 0 || !common.RedisEnabled {
 		return 0
 	}
 	cleared, err := common.RDB.Eval(context.Background(), lanePromptServedScript,

@@ -185,3 +185,4 @@ middleware/distributor.go :: "Account": account
 service/lane_prompt_cap.go :: if proven >= tonumber(ARGV[1]) then
 service/lane_prompt_cap.go :: if cap > 0 and p >= cap and proven < cap then return 2 end
 controller/token.go :: !slices.Contains(previous[m].Groups, g)
+service/lane_prompt_cap.go :: if promptTokens <= 0 || !common.RedisEnabled {
