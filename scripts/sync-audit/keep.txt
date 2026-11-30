@@ -186,3 +186,7 @@ service/lane_prompt_cap.go :: if proven >= tonumber(ARGV[1]) then
 service/lane_prompt_cap.go :: if cap > 0 and p >= cap and proven < cap then return 2 end
 controller/token.go :: !slices.Contains(previous[m].Groups, g)
 service/lane_prompt_cap.go :: if promptTokens <= 0 || !common.RedisEnabled {
+service/upstream_class.go :: func upstreamDetail
+service/upstream_class.go :: rule != nil && rule.class.Known
+service/upstream_class.go :: "datainspectionfailed"
+service/upstream_class.go :: "规定时间内没有返回有效响应"
