@@ -1300,9 +1300,16 @@ func RenewUserSubscriptionByCreem(in CreemRenewalInput) (int, int, error) {
 			// No id yet (first renewal after the column shipped, or a legacy row).
 			// A row already claimed by a different Creem subscription is never
 			// rolled forward here.
-			findErr = lockForUpdate(tx).
-				Where("user_id = ? AND plan_id = ? AND coalesce(provider_subscription_id, '') = ?", userId, planId, "").
-				Order("id DESC").First(&sub).Error
+			untagged := lockForUpdate(tx).
+				Where("user_id = ? AND plan_id = ? AND coalesce(provider_subscription_id, '') = ?", userId, planId, "")
+			if order.Id != 0 {
+				// Only the row this renewal's own order created: the newest untagged row can be a later
+				// purchase of the same plan, and rolling that forward stacked a month on it and froze its reset.
+				findErr = untagged.Where("created_at BETWEEN ? AND ?", order.CompleteTime-60, order.CompleteTime+60).
+					Order("id DESC").First(&sub).Error
+			} else {
+				findErr = untagged.Order("id DESC").First(&sub).Error
+			}
 		}
 		if findErr != nil {
 			// Creem sends subscription.paid for the INITIAL charge as well, and it
