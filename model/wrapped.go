@@ -17,6 +17,8 @@ type WrappedModel struct {
 type Wrapped struct {
 	Year               int            `json:"year"`
 	Requests           int64          `json:"requests"`
+	FreeRequests       int64          `json:"free_requests"`
+	Months             []int64        `json:"months"`
 	Tokens             int64          `json:"tokens"`
 	Quota              int64          `json:"quota"`
 	Models             int            `json:"models"`
@@ -42,7 +44,7 @@ func BuildUserWrapped(userId int, year int, offsetMinutes int) (*Wrapped, error)
 		return nil, err
 	}
 
-	w := &Wrapped{Year: year, TopModels: []WrappedModel{}, FavoriteHour: -1}
+	w := &Wrapped{Year: year, TopModels: []WrappedModel{}, Months: make([]int64, 12), FavoriteHour: -1}
 	byModel := map[string]*WrappedModel{}
 	byDay := map[string]int64{}
 	var byHour [24]int64
@@ -54,6 +56,9 @@ func BuildUserWrapped(userId int, year int, offsetMinutes int) (*Wrapped, error)
 		w.Requests += count
 		w.Tokens += int64(r.TokenUsed)
 		w.Quota += int64(r.Quota)
+		if r.Quota == 0 {
+			w.FreeRequests += count
+		}
 		m := byModel[r.ModelName]
 		if m == nil {
 			m = &WrappedModel{Name: r.ModelName}
@@ -64,6 +69,7 @@ func BuildUserWrapped(userId int, year int, offsetMinutes int) (*Wrapped, error)
 		at := time.Unix(r.CreatedAt, 0).In(loc)
 		byDay[at.Format(time.DateOnly)] += count
 		byHour[at.Hour()] += count
+		w.Months[at.Month()-1] += count
 	}
 	if w.Requests == 0 {
 		return w, nil
