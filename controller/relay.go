@@ -697,7 +697,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		newAPIError = service.NormalizeViolationFeeError(newAPIError)
 		relayInfo.LastError = newAPIError
 		// The rest of a shared-filter shard series would refuse the same prompt.
-		if types.IsUpstreamModerationError(newAPIError) {
+		if types.IsUpstreamModerationError(newAPIError) || service.ClassifyUpstreamError(newAPIError).SeriesWide {
 			for _, id := range model.SharedFilterSiblingIDs(channel.Id) {
 				triedChannels[id] = true
 			}

@@ -191,3 +191,5 @@ service/upstream_class.go :: rule != nil && rule.class.Known
 service/upstream_class.go :: "datainspectionfailed"
 service/upstream_class.go :: "规定时间内没有返回有效响应"
 service/upstream_class.go :: "input too long (err_"
+service/upstream_class.go :: SeriesWide bool
+controller/relay.go :: ClassifyUpstreamError(newAPIError).SeriesWide
