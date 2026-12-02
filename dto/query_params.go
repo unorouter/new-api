@@ -223,6 +223,11 @@ type GetUserQuotaDatesParams struct {
 	EndTimestamp   int64 `query:"end_timestamp"`
 }
 
+type GetSelfWrappedParams struct {
+	Year          int `query:"year"           description:"Recap year, defaults to the current year"`
+	OffsetMinutes int `query:"offset_minutes" description:"Caller's UTC offset in minutes, east positive"`
+}
+
 type GetFlowQuotaDatesParams struct {
 	StartTimestamp int64  `query:"start_timestamp"`
 	EndTimestamp   int64  `query:"end_timestamp"`

@@ -144,3 +144,26 @@ func GetUserQuotaDates(c fuego.ContextWithParams[dto.GetUserQuotaDatesParams]) (
 	}
 	return dto.Ok(dates)
 }
+
+func GetSelfWrapped(c fuego.ContextWithParams[dto.GetSelfWrappedParams]) (*dto.Response[*model.Wrapped], error) {
+	p, err := dto.ParseParams[dto.GetSelfWrappedParams](c)
+	if err != nil {
+		return dto.Fail[*model.Wrapped]("Invalid parameters")
+	}
+	now := time.Now().UTC().Year()
+	year := p.Year
+	if year == 0 {
+		year = now
+	}
+	if year < 2026 || year > now {
+		return dto.Fail[*model.Wrapped]("Invalid parameters")
+	}
+	if p.OffsetMinutes < -14*60 || p.OffsetMinutes > 14*60 {
+		return dto.Fail[*model.Wrapped]("Invalid parameters")
+	}
+	w, err := model.BuildUserWrapped(dto.UserID(c), year, p.OffsetMinutes)
+	if err != nil {
+		return dto.Fail[*model.Wrapped](err.Error())
+	}
+	return dto.Ok(w)
+}

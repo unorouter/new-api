@@ -653,6 +653,7 @@ func SetApiRouter(router *gin.Engine, engine *fuego.Engine) {
 		dataUser := dto.NewRouter(engine, apiRouter.Group("/data", middleware.UserAuth()), "Data", secDashboard())
 		dto.GetP(dataUser, "/self", controller.GetUserQuotaDates)
 		dto.GetP(dataUser, "/flow/self", controller.GetUserFlowQuotaDates)
+		dto.GetP(dataUser, "/self/wrapped", controller.GetSelfWrapped)
 
 		// ---- Group routes ----
 		// Mods can view the user list, which needs the group list for the Group
