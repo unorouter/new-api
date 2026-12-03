@@ -510,6 +510,43 @@ func orUnknown(value string) string {
 
 // ChannelUsesInputsForOwnPurposes reports whether the channel's provider trains
 // on or retains prompts or has no recorded practice.
+// ChannelConsentProvider is the provider a consent names for ch, counted as
+// the consent scope counts it.
+func ChannelConsentProvider(ch *Channel) string {
+	var setting kitdto.ChannelSettings
+	if ch.Setting != nil && *ch.Setting != "" {
+		_ = common.UnmarshalJsonStr(*ch.Setting, &setting)
+	}
+	if setting.DataPolicy != nil && setting.DataPolicy.Provider != "" {
+		return setting.DataPolicy.Provider
+	}
+	return "channel:" + strconv.Itoa(ch.Id)
+}
+
+// ModelServableWithoutProviders reports whether an enabled channel of the
+// model, within groups when given, belongs to none of the excluded providers.
+func ModelServableWithoutProviders(modelName string, groups []string, excluded []string) bool {
+	query := DB.Model(&Ability{}).Where("model = ? AND enabled = ?", modelName, true)
+	if len(groups) > 0 {
+		query = query.Where(commonGroupCol+" IN ?", groups)
+	}
+	var ids []int
+	if err := query.Distinct().Pluck("channel_id", &ids).Error; err != nil {
+		common.SysError("failed to list channels of model " + modelName + ": " + err.Error())
+		return false
+	}
+	for _, id := range ids {
+		ch, err := CacheGetChannel(id)
+		if err != nil || ch == nil || ch.Status != common.ChannelStatusEnabled {
+			continue
+		}
+		if !slices.Contains(excluded, ChannelConsentProvider(ch)) {
+			return true
+		}
+	}
+	return false
+}
+
 func ChannelUsesInputsForOwnPurposes(ch *Channel) bool {
 	if ch == nil || ch.Setting == nil || *ch.Setting == "" {
 		return true

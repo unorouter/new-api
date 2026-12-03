@@ -312,7 +312,7 @@ func filterAbilitiesByConstraints(abilities []Ability, modelName string, filters
 	var channels []*Channel
 	if err := DB.Where("id IN ?", channelIds).Find(&channels).Error; err != nil {
 		if identityFilterRequiresKey(filters) || slices.ContainsFunc(filters, func(f dto.ChannelFilter) bool {
-			return f.Kind == dto.FilterOwnPurposeObjection
+			return f.Kind == dto.FilterOwnPurposeObjection || f.Kind == dto.FilterProviderConsent
 		}) {
 			return nil
 		}

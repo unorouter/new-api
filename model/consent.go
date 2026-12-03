@@ -61,18 +61,25 @@ const (
 // ConsentAccessFor is the relay-path check: every provider now serving the model
 // needs an active provider consent. A lookup error denies.
 func ConsentAccessFor(userId int, guestId string, providers []string) ConsentAccess {
+	access, _ := ConsentGapFor(userId, guestId, providers)
+	return access
+}
+
+// ConsentGapFor is ConsentAccessFor plus the providers still without an active
+// consent, so the relay can route around them. A lookup error misses them all.
+func ConsentGapFor(userId int, guestId string, providers []string) (ConsentAccess, []string) {
 	entry, err := consentEntryFor(userId, guestId, providers)
 	if err != nil {
 		common.SysError("failed to load consents: " + err.Error())
-		return ConsentAccessNeedsConsent
+		return ConsentAccessNeedsConsent, providers
 	}
 	if entry.business {
-		return ConsentAccessBusiness
+		return ConsentAccessBusiness, nil
 	}
-	if !entry.covers(providers) {
-		return ConsentAccessNeedsConsent
+	if missing := entry.missing(providers); len(missing) > 0 {
+		return ConsentAccessNeedsConsent, missing
 	}
-	return ConsentAccessAllowed
+	return ConsentAccessAllowed, nil
 }
 
 // consentEntryFor trusts only a cached yes: a consent just given on another
@@ -90,19 +97,24 @@ func consentEntryFor(userId int, guestId string, providers []string) (consentEnt
 	return entry, nil
 }
 
-// covers is false for a provider without an alias: it cannot be consented to yet.
 func (e consentEntry) covers(providers []string) bool {
+	return len(e.missing(providers)) == 0
+}
+
+// missing includes a provider without an alias: it cannot be consented to yet.
+func (e consentEntry) missing(providers []string) []string {
 	if len(providers) == 0 {
-		return true
+		return nil
 	}
 	aliases := ProviderAliasesFor(providers)
+	var out []string
 	for _, p := range providers {
 		alias, ok := aliases[p]
 		if !ok || !e.aliases[alias.Alias] {
-			return false
+			out = append(out, p)
 		}
 	}
-	return true
+	return out
 }
 
 func loadConsentEntry(subject string) (consentEntry, bool) {

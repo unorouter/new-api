@@ -14,6 +14,7 @@ var filterEvalOrder = []dto.ChannelFilterKind{
 	dto.FilterTaskPluginIdentity,
 	dto.FilterResponsesWebSocket,
 	dto.FilterOwnPurposeObjection,
+	dto.FilterProviderConsent,
 }
 
 // ChannelSatisfiesFilters reports whether ch passes every filter.
@@ -146,6 +147,8 @@ func channelMatchesFilter(ch *Channel, modelName string, filter dto.ChannelFilte
 		}
 	case dto.FilterOwnPurposeObjection:
 		return !ChannelUsesInputsForOwnPurposes(ch)
+	case dto.FilterProviderConsent:
+		return !slices.Contains(filter.Providers, ChannelConsentProvider(ch))
 	default:
 		return true
 	}

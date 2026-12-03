@@ -1104,11 +1104,18 @@ func ConsentRefusal(c *gin.Context, requestedModel string) *ConsentRefusalError 
 	}
 	if enforced && scope.Required && !userSetting.GuestConsentDelegated {
 		userId := c.GetInt("id")
-		switch model.ConsentAccessFor(userId, "", scope.Providers) {
+		access, missing := model.ConsentGapFor(userId, "", scope.Providers)
+		switch access {
 		case model.ConsentAccessBusiness:
 			return &ConsentRefusalError{Message: i18n.T(c, i18n.MsgDistributorConsentBusiness), Code: "consent_business"}
 		case model.ConsentAccessNeedsConsent:
-			return consentRequiredError(c, userId, scope)
+			// A lane added after the consent locked out everyone who had given it,
+			// so route to the providers already consented to and refuse only when
+			// none of them can serve the model.
+			if !model.ModelServableWithoutProviders(scope.Model, pinnedConsentGroups(c), missing) {
+				return consentRequiredError(c, userId, scope)
+			}
+			service.GetChannelConstraints(c).AddFilter(taskdto.ChannelFilter{Kind: taskdto.FilterProviderConsent, Providers: missing})
 		}
 	}
 	if userSetting.OwnPurposeObjection && requestedModel != "" && scope.TrainsOrRetains && !scope.ServableWithoutOwnPurpose {

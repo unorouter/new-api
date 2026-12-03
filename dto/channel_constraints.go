@@ -40,6 +40,8 @@ const (
 	FilterResponsesWebSocket ChannelFilterKind = "responses_websocket"
 	// The caller objected (Art. 21 GDPR) to providers that train on or retain inputs.
 	FilterOwnPurposeObjection ChannelFilterKind = "own_purpose_objected"
+	// The caller has not consented to these providers yet (Providers).
+	FilterProviderConsent ChannelFilterKind = "provider_consent"
 )
 
 type ChannelFilter struct {
@@ -51,6 +53,8 @@ type ChannelFilter struct {
 	// TaskPluginRelayOnly excludes endpoint candidates after an ordinary relay
 	// channel wins selection, so retries keep using the same protocol handler.
 	TaskPluginRelayOnly bool
+	// Consent identities excluded by FilterProviderConsent.
+	Providers []string
 }
 
 type ChannelConstraints struct {
