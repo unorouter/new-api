@@ -194,3 +194,4 @@ service/upstream_class.go :: "input too long (err_"
 service/upstream_class.go :: SeriesWide bool
 controller/relay.go :: ClassifyUpstreamError(newAPIError).SeriesWide
 service/upstream_class.go :: "free requests. they refill at"
+relay/channel/cloudflare/adaptor.go :: req.Set("Content-Type", "application/octet-stream")
