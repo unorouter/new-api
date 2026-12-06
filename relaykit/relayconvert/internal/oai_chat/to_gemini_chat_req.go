@@ -323,6 +323,10 @@ func OpenAIChatRequestToGeminiGenerateContent(c context.Context, textRequest dto
 					parts = append(parts, dto.GeminiPart{
 						Text: part.Text,
 					})
+				} else if text != "" {
+					parts = append(parts, dto.GeminiPart{
+						Text: text,
+					})
 				}
 			} else {
 				source := part.ToFileSource()
