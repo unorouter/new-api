@@ -249,6 +249,8 @@ type RelayInfo struct {
 	FinishReason string
 	// Set when settlement capped an upstream usage report above that ceiling.
 	UsageCap *UsageCap
+	// Input tokens settlement left unbilled as the channel's hidden prefix.
+	PrefixTokensAbsorbed int
 
 	// VendorToolUsage reads the upstream's own billed tool counts from a raw
 	// response body (non-stream) or the raw terminal stream frame. The channel

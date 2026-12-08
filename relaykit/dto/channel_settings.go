@@ -89,6 +89,10 @@ type ChannelSettings struct {
 	// RequestPlugins lists the request plugin instances the channel binds,
 	// by instance id, in run order.
 	RequestPlugins []string `json:"request_plugins,omitempty"`
+	// PrefixTokens is the hidden instruction an upstream adds to every request,
+	// measured by the sync. Settlement takes it off the billed input so the
+	// user never pays for a prompt they did not send.
+	PrefixTokens int `json:"prefix_tokens,omitempty"`
 }
 
 // BindsTaskPlugin reports whether the channel is bound to the task plugin,

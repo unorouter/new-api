@@ -744,6 +744,18 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
     settingObj.tls_insecure_skip_verify = true
   }
 
+  // The sync owns the measured hidden prefix; the form has no field for it.
+  if (formData.setting) {
+    try {
+      const prefix: unknown = JSON.parse(formData.setting).prefix_tokens
+      if (typeof prefix === 'number' && prefix > 0) {
+        settingObj.prefix_tokens = Math.floor(prefix)
+      }
+    } catch {
+      // An unparsable stored setting has no prefix to keep.
+    }
+  }
+
   return JSON.stringify(settingObj)
 }
 

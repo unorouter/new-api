@@ -445,7 +445,7 @@ func usageSemanticFromUsage(relayInfo *relaycommon.RelayInfo, usage *dto.Usage) 
 
 func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.Usage, extraContent []*common.Message) {
 	originUsage := usage
-	billingUsage := capInflatedUsage(relayInfo, effectiveBillingUsage(usage))
+	billingUsage := absorbPrefixTokens(relayInfo, capInflatedUsage(relayInfo, effectiveBillingUsage(usage)))
 	if usage == nil {
 		extraContent = append(extraContent, common.NewMessage("Upstream returned no usage"))
 	}
@@ -588,6 +588,9 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	}
 
 	attachQuotaSaturation(ctx, relayInfo, other)
+	if relayInfo.PrefixTokensAbsorbed > 0 {
+		other.SetAdmin("prefix_tokens_absorbed", relayInfo.PrefixTokensAbsorbed)
+	}
 	if relayInfo.UsageCap != nil {
 		other.SetAdmin("usage_capped", relayInfo.UsageCap)
 		noteUsageInflation(ctx, relayInfo)

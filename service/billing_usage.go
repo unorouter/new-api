@@ -139,6 +139,48 @@ func capInflatedUsage(info *relaycommon.RelayInfo, usage *dto.Usage) *dto.Usage 
 	return &capped
 }
 
+// absorbPrefixTokens takes the channel's measured hidden prefix off the billed
+// input: uncached input first, then cache reads, never below zero. The logged
+// prompt tokens follow the billed count, the client's response keeps upstream's.
+func absorbPrefixTokens(info *relaycommon.RelayInfo, usage *dto.Usage) *dto.Usage {
+	if info == nil || info.ChannelMeta == nil || usage == nil {
+		return usage
+	}
+	prefix := info.ChannelSetting.PrefixTokens
+	if prefix <= 0 {
+		return usage
+	}
+	absorbed := *usage
+	cached := max(absorbed.PromptTokensDetails.CachedTokens, 0)
+	// Anthropic semantic bills cache reads apart from prompt_tokens, except on
+	// OpenRouter; every other semantic counts them inside it.
+	cachedInPrompt := absorbed.UsageSemantic != dto.BillingUsageSemanticAnthropic ||
+		info.ChannelType == constant.ChannelTypeOpenRouter
+	uncached := absorbed.PromptTokens
+	if cachedInPrompt {
+		uncached -= cached
+	}
+	fromUncached := min(prefix, max(uncached, 0))
+	fromCached := min(prefix-fromUncached, cached)
+	total := fromUncached + fromCached
+	if total == 0 {
+		return usage
+	}
+	absorbed.PromptTokensDetails.CachedTokens -= fromCached
+	absorbed.PromptCacheHitTokens = max(absorbed.PromptCacheHitTokens-fromCached, 0)
+	if cachedInPrompt {
+		absorbed.PromptTokens -= total
+	} else {
+		absorbed.PromptTokens -= fromUncached
+	}
+	absorbed.TotalTokens = max(absorbed.TotalTokens-total, 0)
+	if absorbed.InputTokens > 0 {
+		absorbed.InputTokens = max(absorbed.InputTokens-total, 0)
+	}
+	info.PrefixTokensAbsorbed = total
+	return &absorbed
+}
+
 func capCacheWrites(usage *dto.Usage, kept int) {
 	d := &usage.PromptTokensDetails
 	d.CacheWriteTokens = min(d.CacheWriteTokens, kept)
