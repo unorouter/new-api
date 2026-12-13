@@ -314,6 +314,18 @@ var upstreamRules = []upstreamRule{
 	{markers: []string{"号池上游拒绝了本次请求", "上游拒绝了本次请求的参数", "参数非法", "请求参数无效：", "max_tokens must be at most", "input should be less than or equal to", "invalid reasoning_effort", "not currently supported", "is not supported by any endpoint", "max_tokens parameter is illegal", "is not supported for"}, userMessage: "This provider rejected one of the request's parameters. Change or drop it, or pick another provider for this model.", withDetail: true},
 	// The reseller's generic wrappers; the specific reason, when it has one, sits in their 上游说明 or 原因 sentence.
 	{markers: []string{"暂时无法连接该商家的上游服务", "上游请求失败", "服务请求错误", "没有可用token", "模型无返回结果", "空回不计费", "发送前渠道守卫拒绝了当前渠道", "限流检查暂时不可用", "当前固定商家暂不可用", "固定商家当前不可用", "当前商家暂时不可用", "no permission to access group", "系统异常"}, userMessage: "This provider could not serve the request right now. Nothing is used up on your side. Retry, or pick another provider for this model.", withDetail: true},
+	// Free and daily allowances in each upstream's own wording, read from 60 days of error logs (2026-12-13).
+	{markers: []string{"daily token quota exhausted", "free weekly usage limit", "usage limit for the current free model", "today's text quota", "daily free usage limit reached", "day limit(", "included allowance for", "weekly free usage is used up", "daily free model token limit", "free token allowance for this model", "free quota is used up", "daily usage limit exceeded", "daily limit reached", "free-tier daily limit reached", "kuota gratis harian habis", "limit of the free model quota", "hit the rate limit for free models"}, class: UpstreamClass{Known: true, Failover: true, DisableNow: true}, userMessage: "This provider's free allowance is used up until it resets. It has left rotation, so please retry and another provider will take it."},
+	{markers: []string{"too many concurrent requests", "concurrent request limit reached", "requests at once and", "rpm exhausted", "temporarily rate-limited upstream", "is rate-limiting requests for this model", "total request limit", "exceeded the call rate limit", "rate limit error", "rate-limited or rejected the request", "retry after the retry-after delay", "the lane is busy right now", "every provider within your price limit is busy", "out of quota or cooling down until their limits reset", "free models are busy right now", "todos os modelos grátis estão no limite"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone, Cooldown: true}, userMessage: "This model is rate limited right now. Nothing is used up on your side. Try again in a few moments."},
+	{markers: []string{"server is overloaded", "is overloaded right now", "servers are currently overloaded", "model_queue_full", "model_high_demand", "model_queue_time", "the model is at capacity", "service is busy right now", "at its concurrent-request capacity", "request budgets are temporarily unavailable", "is temporarily unavailable", "no devshard runtimes available", "no available sellers for model", "no upstream target is available", "the model service is temporarily unavailable", "the model provider could not complete the request"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone, Cooldown: true}, userMessage: "This model is at capacity right now. Nothing is used up on your side. Try again in a few moments."},
+	// Transport faults and error pages: the lane failed, not the request.
+	{markers: []string{"websocket error", "econnreset", "timeout awaiting response headers", "stopped after 10 redirects", "invalid character '<' looking for beginning of value", "<!doctype html", "unexpected end of json input", "upstream stream interrupted", "no text found in upstream response", "the origin web server returned an invalid or incomplete response", "refused_stream", "upstream returned an error mid-stream", "upstream request failed", "internal server error", "bad response status code", "answered its own error prose", "invalid typesafe answers", "all accounts failed", "the model failed while generating a response", "the model failed to generate a response", "openai_error", "upstream error"}, class: UpstreamClass{Known: true, Failover: true, Count: CountFailure, Cooldown: true}, userMessage: "The provider is busy or refused this request. Retrying usually lands on a different provider."},
+	{markers: []string{"is no longer available on", "unknown provider for model", "has no upstream endpoint url configured", "is currently unavailable.", "the requested model is not available", "degraded function cannot be invoked", "catalog is unavailable", "no worker can fulfill this request"}, class: UpstreamClass{Known: true, Failover: true, DisableNow: true}, userMessage: "This provider can no longer serve this model. We have removed it from rotation, so retry and another provider will take it."},
+	{markers: []string{"api token authentication failed", "returned no conduit token"}, class: UpstreamClass{Known: true, Failover: true, DisableNow: true}, userMessage: "This provider's credentials stopped working. It has left rotation, so please retry."},
+	{markers: []string{"input_sensitive", "content safety screening", "prompt or image unsafe", "is considered unsafe", "did not pass safety review", "same content was rejected by the upstream provider"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone}, userMessage: "This provider refused the prompt on content grounds. Retrying may reach one that accepts it; otherwise rephrase it."},
+	{markers: []string{"messages you submitted were too long", "request body too large", "maximum context length is", "input token count exceeds the maximum", "exceeded this model cont", "longer than the free tier allows for a single request", "maximum input length is", "beyond the model's context limit", "free plan allows"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone, ContextCap: true}, userMessage: "This request is longer than the provider could accept. Shorten the conversation or lower max_tokens, then retry."},
+	{markers: []string{"is unsupported", "unknown parameter", "must be one of", "invalid value for", "unsupported message field", "must not be empty", "must be a string", "system message must be at the beginning", "requests ending with a model turn", "empty content is not allowed", "thought_signature", "too many messages (max", "must be less than or equal to", "penalty is not enabled", "duplicate field", "is an image model", "does not support vision input", "invalid image or video input", "unsupported input or output modalities", "literal_error", "is invalid, allowed values", "exceeds limit"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone}, userMessage: "This provider rejected one of the request's parameters. Change or drop it, or retry and another provider may accept it.", withDetail: true},
+	{markers: []string{"pre-consumed quota failed", "preconsumedquota", "your free credit does not cover"}, class: UpstreamClass{Known: true, Failover: true, DisableNow: true, OutOfCredit: true, Provider: true}, userMessage: "This provider ran out of credit on their side. That is on us, not you: retry and the request goes to another provider."},
 }
 
 var (
@@ -324,9 +336,10 @@ var (
 	// "max_tokens参数非法：限制数值范围[1,16384]", also behind an English "parameter is illegal".
 	upstreamParamRange = regexp.MustCompile(`(?i)([a-z_]+)\s*(?:参数非法|parameter is illegal)[.。]?[：:]\s*限制数值范围\[([^\]]+)\]`)
 	// A reseller masks its upstream's name to "***.***." in front of the error code.
-	upstreamMaskedPrefix = regexp.MustCompile(`^(?:<\d{3}>\s*)?(?:\*+\.)*`)
-	upstreamErrorCode    = regexp.MustCompile(`^[A-Z][A-Za-z]+(?:\.[A-Za-z]+)*: `)
-	upstreamBareStatus   = regexp.MustCompile(`(?i)^(?:bad response status code|upstream|status code)\s*\d{3}$`)
+	upstreamMaskedPrefix   = regexp.MustCompile(`^(?:<\d{3}>\s*)?(?:\*+\.)*`)
+	upstreamErrorCode      = regexp.MustCompile(`^[A-Z][A-Za-z]+(?:\.[A-Za-z]+)*: `)
+	upstreamBareStatusOnly = regexp.MustCompile(`(?i)^(?:status_code=|bad response status code\s*|status code\s*)?\d{3}$`)
+	upstreamBareStatus     = regexp.MustCompile(`(?i)^(?:bad response status code|upstream|status code)\s*\d{3}$`)
 )
 
 // upstreamDetail is the upstream's own English reason, cut down to the clause a
@@ -407,7 +420,7 @@ func UpstreamUserMessage(err *types.NewAPIError) (string, bool) {
 	}
 	rule := matchUpstreamRule(strings.ToLower(err.Error()))
 	if rule == nil || rule.userMessage == "" {
-		return "", false
+		return unreadUpstreamMessage(err)
 	}
 	if rule.withDetail {
 		if detail := upstreamDetail(err.Error()); detail != "" {
@@ -415,6 +428,65 @@ func UpstreamUserMessage(err *types.NewAPIError) (string, bool) {
 		}
 	}
 	return rule.userMessage, true
+}
+
+// Sentences for upstream text no rule names. Whatever the upstream wrote stays in
+// the admin log; the customer reads one of these instead. 1.3M errors in 60 days
+// reached users in the upstream's own words before this, many in Chinese or
+// telling them to add balance at a site they have never heard of.
+const (
+	unreadUpstreamMessage4xx  = "This provider rejected this request. Nothing is used up on your side. Retry and another provider may accept it, or pick another provider for this model."
+	unreadUpstreamMessageRate = "This provider is rate limiting us right now. Nothing is used up on your side. Retry in a moment, or pick another provider for this model."
+	unreadUpstreamMessageSize = "This request is longer than the provider could accept. Shorten the conversation or lower max_tokens, then retry."
+	unreadUpstreamMessageAny  = "This provider returned an error we could not read. Nothing is used up on your side. Retry and another provider will take it."
+)
+
+// unreadUpstreamMessage keeps the gateway's own channel:* wording (lane proxies
+// and stream guards write it for customers already) and replaces everything else.
+// A 400 or 422 keeps the upstream's English clause, since it may name a parameter
+// the customer can change.
+func unreadUpstreamMessage(err *types.NewAPIError) (string, bool) {
+	if strings.HasPrefix(string(err.GetErrorCode()), "channel:") && strings.TrimSpace(err.Error()) != "" {
+		return "", false
+	}
+	switch {
+	case err.StatusCode == 413:
+		return unreadUpstreamMessageSize, true
+	case err.StatusCode == 429:
+		return unreadUpstreamMessageRate, true
+	case err.StatusCode == 400 || err.StatusCode == 422:
+		if detail := upstreamDetail(err.Error()); detail != "" {
+			return unreadUpstreamMessage4xx + " The provider said: " + detail, true
+		}
+		return unreadUpstreamMessage4xx, true
+	}
+	return unreadUpstreamMessageAny, true
+}
+
+// IsUnreadUpstreamError reports an upstream error whose text no rule names and
+// that is not the caller's to fix: the case the unread streak in the channel guard
+// counts. A 400, 413 or 422 may be the request itself, so it never counts.
+func IsUnreadUpstreamError(err *types.NewAPIError) bool {
+	if err == nil || err.GetErrorType() == types.ErrorTypeNewAPIError || err.StatusCode == 0 {
+		return false
+	}
+	if strings.HasPrefix(string(err.GetErrorCode()), "channel:") {
+		return false
+	}
+	switch err.StatusCode {
+	case 400, 413, 422:
+		return false
+	}
+	if types.IsSharedFilterModerationError(err) || types.IsUpstreamModerationError(err) {
+		return false
+	}
+	// A bare status with no sentence is the status-code rules' to judge: a bare 429
+	// is an ordinary limit, and counting it would pull busy lanes on a burst.
+	msg := strings.TrimSpace(err.Error())
+	if msg == "" || upstreamBareStatusOnly.MatchString(msg) {
+		return false
+	}
+	return matchUpstreamRule(strings.ToLower(msg)) == nil
 }
 
 // IsOutOfCreditReason reports whether a recorded disable reason (the upstream's

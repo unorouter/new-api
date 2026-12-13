@@ -338,10 +338,47 @@ func TestClassifyUpstreamError(t *testing.T) {
 		{"unknown 400 stays generic", mk("invalid model", 400), UpstreamClass{}},
 		{"marketplace context over the merchant cap", mk("请求内容过大。 原因：本次上下文、附件或输出预算超过了可处理范围。", 413), UpstreamClass{Known: true, Failover: true, Count: CountNone, ContextCap: true}},
 		{"any 413 teaches the cap", mk("request entity too large", 413), UpstreamClass{Known: true, Failover: true, Count: CountNone, ContextCap: true}},
+		{"daily free allowance in its own words", mk("Daily token quota exhausted. You have 0 tokens remaining.", 429), UpstreamClass{Known: true, Failover: true, DisableNow: true}},
+		{"model gone from the upstream catalog", mk("model is no longer available on the router: no provider serves this model anymore", 404), UpstreamClass{Known: true, Failover: true, DisableNow: true}},
+		{"transport fault is a lane failure", mk("upstream failed: ECONNRESET: The socket connection was closed unexpectedly", 503), UpstreamClass{Known: true, Failover: true, Count: CountFailure, Cooldown: true}},
+		{"context over the limit in English", mk("This model's maximum context length is 262144 tokens.", 400), UpstreamClass{Known: true, Failover: true, Count: CountNone, ContextCap: true}},
 	}
 	for _, tc := range cases {
 		assert.Equal(t, tc.want, ClassifyUpstreamError(tc.err), tc.name)
 	}
 	local := types.NewError(errors.New("原因：平台正在进行保护性限流"), types.ErrorCodeGenRelayInfoFailed)
 	assert.Equal(t, UpstreamClass{}, ClassifyUpstreamError(local), "local errors are never upstream classes")
+}
+
+// No upstream sentence reaches a customer as written: a rule's wording, the
+// gateway's own channel:* text, or a neutral sentence per status. The streak only
+// counts unread text a lane keeps returning, never a bare status or the caller's 4xx.
+func TestUnreadUpstreamErrors(t *testing.T) {
+	mk := func(msg string, status int) *types.NewAPIError {
+		return types.NewOpenAIError(errors.New(msg), types.ErrorCodeBadResponse, status)
+	}
+	cases := []struct {
+		name   string
+		err    *types.NewAPIError
+		shown  string
+		kept   bool
+		streak bool
+	}{
+		{"unknown 503 gets the neutral sentence", mk("Account billing is busy. Retry shortly.", 503), unreadUpstreamMessageAny, false, true},
+		{"unknown 429 reads as a limit", mk("You have reached your free 5-hour usage limit.", 429), unreadUpstreamMessageRate, false, true},
+		{"bare 429 is a limit, not a streak", mk("", 429), unreadUpstreamMessageRate, false, false},
+		{"unknown 400 keeps the actionable clause", mk("temperature only takes effect with thinking disabled", 400), unreadUpstreamMessage4xx + " The provider said: temperature only takes effect with thinking disabled.", false, false},
+		{"the gateway's own wording passes", types.NewOpenAIError(errors.New("the upstream provider returned an empty reply"), types.ErrorCodeChannelEmptyResponse, 429), "", true, false},
+		{"a mapped allowance never counts", mk("allowance exhausted; add balance or subscribe to keep going", 429), "This provider ran out of credit on their side. That is on us, not you: retry and the request goes to another provider.", false, false},
+	}
+	for _, tc := range cases {
+		shown, ok := UpstreamUserMessage(tc.err)
+		if tc.kept {
+			assert.False(t, ok, tc.name)
+		} else {
+			require.True(t, ok, tc.name)
+			assert.Equal(t, tc.shown, shown, tc.name)
+		}
+		assert.Equal(t, tc.streak, IsUnreadUpstreamError(tc.err), tc.name)
+	}
 }

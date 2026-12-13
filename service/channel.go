@@ -38,6 +38,7 @@ var emptyResponseFailCounts sync.Map  // channelId -> emptyResponseWindow, fallb
 var channelSuccessCounts sync.Map     // channelId -> emptyResponseWindow, fallback when Redis is unavailable
 var channelFailureCounts sync.Map     // channelId -> emptyResponseWindow, fallback when Redis is unavailable
 var channelFailureStreaks sync.Map    // channelId -> int, fallback when Redis is unavailable
+var channelUnreadErrorCounts sync.Map // channelId -> emptyResponseWindow, fallback when Redis is unavailable
 var channelTruncationCounts sync.Map  // channelId -> emptyResponseWindow, fallback when Redis is unavailable
 var channelLongRequestCounts sync.Map // channelId -> emptyResponseWindow, fallback when Redis is unavailable
 
@@ -64,6 +65,22 @@ func channelTruncationCounterKey(channelId int) string {
 
 func channelLongRequestCounterKey(channelId int) string {
 	return fmt.Sprintf("channel_long_request:%d", channelId)
+}
+
+func channelUnreadErrorKey(channelId int) string {
+	return fmt.Sprintf("channel_unread_error:%d", channelId)
+}
+
+// UnreadErrorStreakFloor is how many upstream errors no rule can read a lane may
+// return in one counter window, with no success in it, before it is pulled. Such a
+// lane answered the same unknown sentence to everyone for days: one free lane
+// passed "allowance exhausted" to 400 requests over three days (2026-12-13).
+const UnreadErrorStreakFloor = 10
+
+// RecordUnreadUpstreamError counts an unread upstream error on the channel's
+// fixed window and returns the count. A success clears it.
+func RecordUnreadUpstreamError(channelId int) int {
+	return bumpWindowCounter(channelUnreadErrorKey(channelId), &channelUnreadErrorCounts, channelId)
 }
 
 func channelFailureStreakKey(channelId int) string {
@@ -459,6 +476,10 @@ func RecordChannelSuccess(channelId int) {
 	ClearLaneCooldown(channelId)
 	// Any success breaks the run, so the streak must not survive it.
 	resetFailureStreak(channelId)
+	if common.RedisEnabled {
+		common.RDB.Del(context.Background(), channelUnreadErrorKey(channelId))
+	}
+	channelUnreadErrorCounts.Delete(channelId)
 }
 
 // RecordEmptyResponseFailure bumps the empty-response counter for a channel and
