@@ -29,6 +29,10 @@ data:
     DOMAIN="newapi-redis-ha.${POD_NAMESPACE}.svc.cluster.local"
     ME="$POD_IP"
 
+    # redis-cli on a data port (6379) as the ops user (under timeout spelled out, since timeout
+    # cannot run a function). Sentinel ports (26379) take no auth and stay plain redis-cli.
+    r6() { REDISCLI_AUTH="$OPS_PASSWORD" redis-cli --user ops "$@"; }
+
     sentinel_master() {
       for i in 0 1 2; do
         out=$(timeout 3 redis-cli -t 1 -h "newapi-redis-ha-$i.$DOMAIN" -p 26379 sentinel get-master-addr-by-name newapi 2>/dev/null || true)
@@ -41,7 +45,7 @@ data:
     replica_has_data() {
       for i in 0 1 2; do
         [ "newapi-redis-ha-$i" = "$POD_NAME" ] && continue
-        info=$(timeout 3 redis-cli -t 1 -h "newapi-redis-ha-$i.$DOMAIN" info replication 2>/dev/null | tr -d '\r' || true)
+        info=$(timeout 3 env REDISCLI_AUTH="$OPS_PASSWORD" redis-cli --user ops -t 1 -h "newapi-redis-ha-$i.$DOMAIN" info replication 2>/dev/null | tr -d '\r' || true)
         echo "$info" | grep -q "^master_host:$ME$" || continue
         off=$(echo "$info" | sed -n 's/^master_repl_offset://p')
         [ "${off:-0}" -gt 0 ] && return 0
@@ -66,7 +70,7 @@ data:
         # A replacement pod has a new IP, so the primary it replaces is still named for a moment:
         # a replica of a dead address is invisible to Sentinel and would never be reconfigured.
         if [ "$m" != "$ME" ]; then
-          if [ "$n" -ge 15 ] || timeout 3 redis-cli -t 1 -h "$m" info replication 2>/dev/null | grep -q role:master; then
+          if [ "$n" -ge 15 ] || timeout 3 env REDISCLI_AUTH="$OPS_PASSWORD" redis-cli --user ops -t 1 -h "$m" info replication 2>/dev/null | grep -q role:master; then
             echo "$m"
             return
           fi
@@ -96,6 +100,18 @@ data:
         echo "maxmemory-policy volatile-lru"
         echo "repl-diskless-sync-delay 0"
         echo "replica-announce-ip $ME"
+        # ACL users (2026-12-13). default stays open until every client logs in as app.
+        # app: the gateway and the site, only their own pub/sub channels, so nothing but
+        # Sentinel can publish on __sentinel__:hello. replica: replication only. sentinel: the
+        # documented minimum Sentinel needs on a data node. ops: the scripts here and operators.
+        echo "user default on nopass ~* &* +@all"
+        echo "user app on >$APP_PASSWORD ~* resetchannels &newapi:* &new-api:wsmanager:* &uno:chat:* +@all -@admin"
+        echo "user replica on >$REPLICA_PASSWORD +psync +sync +replconf +ping"
+        echo "user sentinel on >$SENTINEL_PASSWORD resetchannels &__sentinel__:hello +multi +slaveof +replicaof +ping +exec +subscribe +config|rewrite +role +publish +info +client|setname +client|kill +script|kill"
+        echo "user ops on >$OPS_PASSWORD ~* &* +@all"
+        # every node, since any of them can become a replica after a failover
+        echo "masteruser replica"
+        echo "masterauth $REPLICA_PASSWORD"
         if [ "$MASTER" != "$ME" ]; then echo "replicaof $MASTER 6379"; fi
       } > /data/redis.conf
       exec redis-server /data/redis.conf
@@ -118,22 +134,30 @@ data:
           echo "sentinel parallel-syncs newapi 2"
         } > /sentinel/sentinel.conf
       fi
+      # Also for a config written before auth existed: Sentinel keeps these lines on its rewrites.
+      if ! grep -q "^sentinel auth-user newapi " /sentinel/sentinel.conf; then
+        echo "sentinel auth-user newapi sentinel" >> /sentinel/sentinel.conf
+        echo "sentinel auth-pass newapi $SENTINEL_PASSWORD" >> /sentinel/sentinel.conf
+      fi
       exec redis-sentinel /sentinel/sentinel.conf
       ;;
     live)
       # A replica must follow the primary Sentinel names. One left on a dead or demoted address is
       # invisible to Sentinel and would stay empty for good, so fail and restart into the right one.
-      info=$(redis-cli -p 6379 info replication | tr -d '\r')
+      info=$(r6 -p 6379 info replication | tr -d '\r')
       [ -n "$info" ] || exit 1
       echo "$info" | grep -qx role:slave || exit 0
       sm=$(timeout 3 redis-cli -p 26379 sentinel get-master-addr-by-name newapi 2>/dev/null || true)
       sm=$(echo "$sm" | head -n1)
       [ -z "$sm" ] || echo "$info" | grep -qx "master_host:$sm"
       ;;
+    ready)
+      r6 -p 6379 info replication | grep -qE 'role:master|master_link_status:up'
+      ;;
     prestop)
       # Hand the primary over before this pod goes, so a roll or drain is a switchover, not a
       # 3 second outage. The own Sentinel is already stopping, so ask a peer.
-      redis-cli -p 6379 info replication | grep -q role:master || exit 0
+      r6 -p 6379 info replication | grep -q role:master || exit 0
       for i in 0 1 2; do
         [ "newapi-redis-ha-$i" = "$POD_NAME" ] && continue
         timeout 3 redis-cli -t 1 -h "newapi-redis-ha-$i.$DOMAIN" -p 26379 sentinel failover newapi | grep -q OK && break
@@ -198,6 +222,14 @@ spec:
               valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
             - name: POD_IP
               valueFrom: { fieldRef: { fieldPath: status.podIP } }
+            - name: APP_PASSWORD
+              valueFrom: { secretKeyRef: { name: newapi-redis, key: APP_PASSWORD } }
+            - name: REPLICA_PASSWORD
+              valueFrom: { secretKeyRef: { name: newapi-redis, key: REPLICA_PASSWORD } }
+            - name: SENTINEL_PASSWORD
+              valueFrom: { secretKeyRef: { name: newapi-redis, key: SENTINEL_PASSWORD } }
+            - name: OPS_PASSWORD
+              valueFrom: { secretKeyRef: { name: newapi-redis, key: OPS_PASSWORD } }
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: { drop: [ALL] }
@@ -211,7 +243,7 @@ spec:
             limits: { memory: 512Mi }
           readinessProbe:
             exec:
-              command: [sh, -c, "redis-cli -p 6379 info replication | grep -qE 'role:master|master_link_status:up'"]
+              command: [sh, /scripts/run.sh, ready]
             periodSeconds: 5
             timeoutSeconds: 3
           livenessProbe:
@@ -233,6 +265,10 @@ spec:
               valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
             - name: POD_IP
               valueFrom: { fieldRef: { fieldPath: status.podIP } }
+            - name: SENTINEL_PASSWORD
+              valueFrom: { secretKeyRef: { name: newapi-redis, key: SENTINEL_PASSWORD } }
+            - name: OPS_PASSWORD
+              valueFrom: { secretKeyRef: { name: newapi-redis, key: OPS_PASSWORD } }
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: { drop: [ALL] }
