@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/md5"
 	"crypto/sha256"
@@ -13,6 +14,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -23,16 +25,18 @@ import (
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
+	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
 	"github.com/go-fuego/fuego"
 	"github.com/thanhpk/randstr"
 )
 
 const (
-	FreemiusSignatureHeader  = "X-Signature"
-	FreemiusCheckoutBase     = "https://checkout.freemius.com"
-	FreemiusTopUpRefPrefix   = "fsref_"
-	FreemiusSubOrderRefPrefx = "fssubref_"
+	FreemiusSignatureHeader    = "X-Signature"
+	FreemiusCheckoutBase       = "https://checkout.freemius.com"
+	FreemiusTopUpRefPrefix     = "fsref_"
+	FreemiusSubOrderRefPrefx   = "fssubref_"
+	freemiusUnclaimedRefPrefix = "fsunclaimed_"
 	// Prefixes keep Freemius ids apart from other providers' ids in shared columns.
 	freemiusPaymentKeyPrefix      = "fs_pay:"
 	freemiusSubscriptionKeyPrefix = "fs_sub:"
@@ -291,7 +295,27 @@ func handleFreemiusPayment(c *gin.Context, event *dto.FreemiusWebhookEvent, rawB
 			}
 		}
 		if err != nil {
-			logger.LogWarn(ctx, fmt.Sprintf("Freemius top-up payment matched no open order event_id=%s payment_id=%s amount=%d body=%q", event.Id, p.Id, amount, rawBody))
+			// Paid before an account or an order existed: credit the account holding
+			// the payer email, else keep the payment until one claims it.
+			stored, serr := model.RecordUnclaimedHostedTopUp(&model.TopUp{
+				Amount:            int64(amount),
+				Money:             float64(amount),
+				TradeNo:           freemiusUnclaimedRefPrefix + string(p.Id),
+				PaymentMethod:     model.PaymentMethodFreemius,
+				PaymentProvider:   model.PaymentProviderFreemius,
+				CreateTime:        time.Now().Unix(),
+				ProviderPaymentId: payKey,
+				PayerEmail:        email,
+			})
+			if serr != nil {
+				logger.LogError(ctx, fmt.Sprintf("Freemius failed to store a payment that matched no open order event_id=%s payment_id=%s amount=%d error=%q", event.Id, p.Id, amount, serr.Error()))
+				c.AbortWithStatus(http.StatusInternalServerError)
+				return
+			}
+			if cerr := claimFreemiusPayment(ctx, stored); cerr != nil {
+				common.SysLog(fmt.Sprintf("Freemius top-up payment matched no open order and is stored unclaimed trade_no=%s payment_id=%s amount=%d email=%s email_hash=%s reason=%q",
+					stored.TradeNo, p.Id, amount, common.MaskEmail(stored.PayerEmail), common.Sha1([]byte(stored.PayerEmail))[:12], cerr.Error()))
+			}
 			c.Status(http.StatusOK)
 			return
 		}
@@ -428,7 +452,7 @@ func handleFreemiusReversal(c *gin.Context, event *dto.FreemiusWebhookEvent, raw
 	switch {
 	case err == nil:
 		note := "Freemius {{kind}}: {{quota}} quota reversed, top-up {{top_up_id}}, payment {{payment_id}}, event {{event_id}}"
-		if !res.AlreadyDone {
+		if !res.AlreadyDone && userId > 0 {
 			model.RecordLog(userId, model.LogTypeRefund, common.NewMessage(note, map[string]any{"kind": kind, "quota": res.QuotaRemoved, "top_up_id": res.TopUpId, "payment_id": original, "event_id": event.Id}))
 		}
 		logger.LogInfo(ctx, fmt.Sprintf("Freemius %s applied to top-up event_id=%s user_id=%d top_up_id=%d quota_removed=%d already=%t", kind, event.Id, userId, res.TopUpId, res.QuotaRemoved, res.AlreadyDone))
@@ -477,4 +501,52 @@ func handleFreemiusReversal(c *gin.Context, event *dto.FreemiusWebhookEvent, raw
 		}
 	}
 	c.Status(http.StatusOK)
+}
+
+// claimFreemiusPayment credits a stored unclaimed payment to the one enabled
+// account whose email equals the payer's.
+func claimFreemiusPayment(ctx context.Context, topUp *model.TopUp) error {
+	user, err := model.GetUniqueUserByEmail(topUp.PayerEmail)
+	if err != nil {
+		return err
+	}
+	if user.Status != common.UserStatusEnabled {
+		return errors.New("the account with the payer email is disabled")
+	}
+	LockOrder(topUp.TradeNo)
+	defer UnlockOrder(topUp.TradeNo)
+	if err := model.ClaimHostedCheckoutTopUp(model.PaymentProviderFreemius, "Freemius", topUp.TradeNo, user.Id); err != nil {
+		logger.LogError(ctx, fmt.Sprintf("Freemius unclaimed top-up credit failed trade_no=%s user_id=%d error=%q", topUp.TradeNo, user.Id, err.Error()))
+		return err
+	}
+	logger.LogInfo(ctx, fmt.Sprintf("Freemius top-up credited by payer email trade_no=%s payment_id=%s user_id=%d amount=%d", topUp.TradeNo, topUp.ProviderPaymentId, user.Id, topUp.Amount))
+	return nil
+}
+
+const freemiusUnclaimedClaimTick = 5 * time.Minute
+
+var freemiusUnclaimedClaimOnce sync.Once
+
+// StartFreemiusUnclaimedClaimTask credits stored payments once an account with
+// the payer email exists, whichever way the address got onto the account.
+func StartFreemiusUnclaimedClaimTask() {
+	freemiusUnclaimedClaimOnce.Do(func() {
+		if !common.IsMasterNode {
+			return
+		}
+		gopool.Go(func() {
+			ticker := time.NewTicker(freemiusUnclaimedClaimTick)
+			defer ticker.Stop()
+			for range ticker.C {
+				rows, err := model.ListUnclaimedHostedTopUps(model.PaymentProviderFreemius)
+				if err != nil {
+					common.SysError("Freemius unclaimed top-up scan failed: " + err.Error())
+					continue
+				}
+				for i := range rows {
+					_ = claimFreemiusPayment(context.Background(), &rows[i])
+				}
+			}
+		})
+	})
 }

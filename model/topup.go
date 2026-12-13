@@ -50,6 +50,9 @@ type TopUp struct {
 	// those apart reports money owed that was never sent (27 orders / $142, all
 	// of them abandoned, Aug 2026).
 	PaidAmount float64 `json:"paid_amount" gorm:"default:0;index"`
+	// Payer address of a paid hosted checkout that matched no order. The row waits
+	// with user_id 0 until an account holding this address claims it.
+	PayerEmail string `json:"-" gorm:"type:varchar(255);default:''"`
 }
 
 const (

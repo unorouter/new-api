@@ -172,6 +172,7 @@ func main() {
 	// Codex credential auto-refresh check every 10 minutes, refresh when expires within 1 day
 	service.StartCodexCredentialAutoRefreshTask()
 	controller.StartNowPaymentsReconcileTask()
+	controller.StartFreemiusUnclaimedClaimTask()
 
 	// Plugin credential refresh before expiry, on the master node every minute
 	service.StartPluginCredentialRefreshTask()

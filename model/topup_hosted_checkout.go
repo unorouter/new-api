@@ -70,7 +70,7 @@ func FindSolePendingTopUp(provider string, amount int64) (string, error) {
 	for _, window := range hostedCheckoutSoleBuyerWindows {
 		var rows []TopUp
 		err := DB.Model(&TopUp{}).
-			Where("payment_provider = ? AND status = ? AND amount = ? AND create_time >= ?",
+			Where("payment_provider = ? AND status = ? AND amount = ? AND create_time >= ? AND user_id > 0",
 				provider, common.TopUpStatusPending, amount, common.GetTimestamp()-window).
 			Order("id DESC").Select("trade_no, user_id").Find(&rows).Error
 		if err != nil || len(rows) == 0 {
@@ -140,9 +140,49 @@ func GetTopUpByProviderPaymentId(provider string, providerPaymentId string) *Top
 	return &topUp
 }
 
+// RecordUnclaimedHostedTopUp stores a paid hosted checkout that matched no open
+// order as a pending top-up of no account (user_id 0). A redelivered payment
+// returns the row already stored.
+func RecordUnclaimedHostedTopUp(topUp *TopUp) (*TopUp, error) {
+	if existing := GetTopUpByProviderPaymentId(topUp.PaymentProvider, topUp.ProviderPaymentId); existing != nil {
+		return existing, nil
+	}
+	topUp.UserId = 0
+	topUp.Status = common.TopUpStatusPending
+	topUp.PayerEmail = NormalizeEmail(topUp.PayerEmail)
+	if err := DB.Create(topUp).Error; err != nil {
+		if existing := GetTopUpByProviderPaymentId(topUp.PaymentProvider, topUp.ProviderPaymentId); existing != nil {
+			return existing, nil
+		}
+		return nil, err
+	}
+	return topUp, nil
+}
+
+// ListUnclaimedHostedTopUps returns the stored payments of a provider that still wait for an account.
+func ListUnclaimedHostedTopUps(provider string) ([]TopUp, error) {
+	var rows []TopUp
+	err := DB.Where("payment_provider = ? AND user_id = 0 AND status = ? AND payer_email <> ''", provider, common.TopUpStatusPending).
+		Order("id").Find(&rows).Error
+	return rows, err
+}
+
+// ClaimHostedCheckoutTopUp credits a stored unclaimed payment to userId exactly
+// as a matched order is credited.
+func ClaimHostedCheckoutTopUp(provider string, label string, referenceId string, userId int) error {
+	if userId <= 0 {
+		return errors.New(label + " claim without an account")
+	}
+	return rechargeHostedCheckout(provider, label, referenceId, "", userId)
+}
+
 // RechargeHostedCheckout credits a pending fixed priced top-up of this provider:
 // Money is the USD price, so the credit is Money times QuotaPerUnit.
-func RechargeHostedCheckout(provider string, label string, referenceId string, providerPaymentId string) (err error) {
+func RechargeHostedCheckout(provider string, label string, referenceId string, providerPaymentId string) error {
+	return rechargeHostedCheckout(provider, label, referenceId, providerPaymentId, 0)
+}
+
+func rechargeHostedCheckout(provider string, label string, referenceId string, providerPaymentId string, claimUserId int) (err error) {
 	if referenceId == "" {
 		return errors.New(label + " order reference not provided")
 	}
@@ -169,10 +209,20 @@ func RechargeHostedCheckout(provider string, label string, referenceId string, p
 		if topUp.Status != common.TopUpStatusPending {
 			return errors.New(label + " order status error")
 		}
+		if topUp.UserId == 0 {
+			if claimUserId <= 0 {
+				return errors.New(label + " payment has no account yet")
+			}
+			topUp.UserId = claimUserId
+		} else if claimUserId > 0 && topUp.UserId != claimUserId {
+			return errors.New(label + " payment belongs to another account")
+		}
 
 		topUp.CompleteTime = common.GetTimestamp()
 		topUp.Status = common.TopUpStatusSuccess
-		topUp.ProviderPaymentId = providerPaymentId
+		if providerPaymentId != "" {
+			topUp.ProviderPaymentId = providerPaymentId
+		}
 		if err := tx.Save(topUp).Error; err != nil {
 			return err
 		}
