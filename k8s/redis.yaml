@@ -100,11 +100,11 @@ data:
         echo "maxmemory-policy volatile-lru"
         echo "repl-diskless-sync-delay 0"
         echo "replica-announce-ip $ME"
-        # ACL users (2026-12-13). default stays open until every client logs in as app.
-        # app: the gateway and the site, only their own pub/sub channels, so nothing but
-        # Sentinel can publish on __sentinel__:hello. replica: replication only. sentinel: the
-        # documented minimum Sentinel needs on a data node. ops: the scripts here and operators.
-        echo "user default on nopass ~* &* +@all"
+        # ACL users (2026-12-13), default closed. app: the gateway and the site, only their own
+        # pub/sub channels, so nothing but Sentinel can publish on __sentinel__:hello. replica:
+        # replication only. sentinel: the documented minimum Sentinel needs on a data node.
+        # ops: the scripts here and operators (unoredis). Sentinel ports themselves take no auth.
+        echo "user default off resetpass"
         echo "user app on >$APP_PASSWORD ~* resetchannels &newapi:* &new-api:wsmanager:* &uno:chat:* +@all -@admin"
         echo "user replica on >$REPLICA_PASSWORD +psync +sync +replconf +ping"
         echo "user sentinel on >$SENTINEL_PASSWORD resetchannels &__sentinel__:hello +multi +slaveof +replicaof +ping +exec +subscribe +config|rewrite +role +publish +info +client|setname +client|kill +script|kill"
