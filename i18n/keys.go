@@ -23,6 +23,10 @@ const (
 	MsgRateLimitTotalReached = "rate_limit.total_reached"
 	MsgRateLimitFreeLinkTip  = "rate_limit.free_link_tip"
 
+	MsgFreeCapacityTryFree         = "free_capacity.try_free"
+	MsgFreeCapacityTryPaid         = "free_capacity.try_paid"
+	MsgFreeCapacityTryPaidUnpriced = "free_capacity.try_paid_unpriced"
+
 	MsgDistributorInvalidRequest               = "distributor.invalid_request"
 	MsgDistributorInvalidChannelId             = "distributor.invalid_channel_id"
 	MsgDistributorChannelDisabled              = "distributor.channel_disabled"

@@ -234,8 +234,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			// after both log writers above, so the upstream's exact text is still what
 			// triage reads.
 			upstreamClass := service.ClassifyUpstreamError(newAPIError)
+			capacity := false
 			if userMessage, ok := service.UpstreamUserMessage(newAPIError); ok {
 				newAPIError.SetMessage(userMessage)
+				capacity = service.IsCapacityUserMessage(userMessage)
 			}
 			// An upstream that refuses with an empty body left the client a message
 			// that was only our request id.
@@ -244,6 +246,13 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 					newAPIError.SetMessage("Every provider for this model is busy right now. Nothing is used up on your side. Try again in a moment or switch models.")
 				} else {
 					newAPIError.SetMessage(fmt.Sprintf("The provider failed with status %d and gave no reason. Nothing is used up on your side. Try again or switch models.", newAPIError.StatusCode))
+				}
+			}
+			requested := common.GetContextKeyString(c, constant.ContextKeyOriginalModel)
+			if notify.IsFreeModel(requested) && (!c.Writer.Written() || helper.OnlyJSONKeepaliveWritten(c)) &&
+				(capacity || newAPIError.Error() == fmt.Sprintf(allProvidersBusyMessage, requested)) {
+				if suggestion := service.FreeCapacitySuggestion(c, requested); suggestion != "" {
+					newAPIError.SetMessage(newAPIError.Error() + " " + suggestion)
 				}
 			}
 			// A 402 from an upstream is that lane's billing problem. Clients render
@@ -951,7 +960,7 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 			return nil, types.NewErrorWithStatusCode(fmt.Errorf("The low-cost providers for model \"%s\" are busy right now. The others serving it cost more than %g times as much, so this request was not sent to them and nothing was charged. Retry in a little while, or pin a pricier group on your key to allow them.", info.OriginModelName, common.AutoGroupFailoverMaxRatio), types.ErrorCodeGetChannelFailed, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
 		}
 		if model.ModelHasAnyChannel(info.OriginModelName) {
-			return nil, types.NewErrorWithStatusCode(fmt.Errorf("All providers for model \"%s\" are busy right now (they hit their rate limit). This is not a spelling error. Please try again in a little while, or switch to another model.", info.OriginModelName), types.ErrorCodeGetChannelFailed, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+			return nil, types.NewErrorWithStatusCode(fmt.Errorf(allProvidersBusyMessage, info.OriginModelName), types.ErrorCodeGetChannelFailed, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
 		}
 		return nil, types.NewError(fmt.Errorf("no available channel for model %s in group %s (retry)", info.OriginModelName, selectGroup), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
 	}
@@ -966,6 +975,8 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 	}
 	return channel, nil
 }
+
+const allProvidersBusyMessage = "All providers for model \"%s\" are busy right now (they hit their rate limit). This is not a spelling error. Please try again in a little while, or switch to another model."
 
 // shadowBanRateLimitMessage is the limiter's own rejection, byte for byte, with
 // the model's real limit, the headers the limiter sets, and a countdown that

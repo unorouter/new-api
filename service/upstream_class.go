@@ -2,13 +2,24 @@ package service
 
 import (
 	"fmt"
+	"math"
 	"net/url"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
+
+	"github.com/gin-gonic/gin"
 )
 
 // CountMode says what an upstream fault contributes to the channel's failure
@@ -53,6 +64,16 @@ type UpstreamClass struct {
 	// the clock is spent, not failing, so the doubling Cooldown ladder is wrong for it.
 	Window time.Duration
 }
+
+// Our own capacity sentences, named so a free model that is full can add what else works.
+const (
+	rateLimitedMessage          = "This model is rate limited right now. Nothing is used up on your side. Try again in a few moments."
+	providersRateLimitedMessage = "The providers for this model are rate limited right now. Nothing is used up on your side. Try again in a little while."
+	atCapacityMessage           = "This model is at capacity right now. Nothing is used up on your side. Try again in a few moments."
+	providerAtCapacityMessage   = "This provider is at capacity right now. Nothing is used up on your side. Retry in a moment, or pick another provider for this model."
+	noCapacityMessage           = "This provider has no capacity for that model right now. Retry and another provider will pick it up."
+	providerFullMessage         = "This model's provider is full right now. Nothing is used up on your side. Retry and another provider will take it, or try again in a few minutes."
+)
 
 type upstreamRule struct {
 	markers []string
@@ -100,7 +121,7 @@ var upstreamRules = []upstreamRule{
 	// Reseller, request over this merchant's context budget: another merchant serves it.
 	{markers: []string{"超过了可处理范围"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone, ContextCap: true}, userMessage: "This request is longer than the provider could accept. Shorten the conversation or lower max_tokens, then retry."},
 	// Reseller, merchant rate limited.
-	{markers: []string{"该商家上游正在限流"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone, Cooldown: true}, userMessage: "The providers for this model are rate limited right now. Nothing is used up on your side. Try again in a little while."},
+	{markers: []string{"该商家上游正在限流"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone, Cooldown: true}, userMessage: providersRateLimitedMessage},
 	// Reseller, the merchant is fused on their side for a cooldown: every further try
 	// during it fails, so the lane leaves rotation now and the probe brings it back.
 	{markers: []string{"熔断冷却"}, class: UpstreamClass{Known: true, Failover: true, DisableNow: true}, userMessage: "The provider put this route into a cooldown. We have taken it out of rotation, so retry and another provider will pick it up."},
@@ -146,7 +167,7 @@ var upstreamRules = []upstreamRule{
 	{markers: []string{"负载已饱和", "该模型当前访问量过大", "请求暂时未能完成，请稍后重试", "当前模型服务暂不可用", "请等待其他对话生成完毕", "the selected model is temporarily unavailable", "this model is currently experiencing high demand", "worker local total request limit reached", "upstream connection failed before the request could be processed"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone, Cooldown: true}, userMessage: "The provider is overloaded right now. Retry and another provider will pick it up."},
 	// A relay running new-api answers this when none of its own channels serves the
 	// model for that group: the lane is empty, not refusing the request.
-	{markers: []string{"的可用渠道不存在", "的可用管道不存在", "无可用渠道", "no available channel for model"}, class: UpstreamClass{Known: true, Failover: true, Count: CountFailure, Cooldown: true}, userMessage: "This provider has no capacity for that model right now. Retry and another provider will pick it up."},
+	{markers: []string{"的可用渠道不存在", "的可用管道不存在", "无可用渠道", "no available channel for model"}, class: UpstreamClass{Known: true, Failover: true, Count: CountFailure, Cooldown: true}, userMessage: noCapacityMessage},
 	// A marketplace merchant that delisted the model: the pinned lane can never serve it again.
 	{markers: []string{"fixed_merchant_marketplace_listing_unavailable", "该商家未上架或未开放本次请求的模型能力"}, class: UpstreamClass{Known: true, Failover: true, DisableNow: true}, userMessage: "This provider no longer offers that model. Retry and another provider will pick it up."},
 	{markers: []string{"等待响应超时", "上游响应超时", "未接收到上游响应内容", "upstream failed: no completion within"}, class: UpstreamClass{Known: true, Failover: true, Count: CountFailure, Cooldown: true}, userMessage: "The provider took too long to answer. Retry and another provider will pick it up."},
@@ -220,19 +241,19 @@ var upstreamRules = []upstreamRule{
 	// One upstream admits signed-in and paid accounts first; an anonymous key at peak gets
 	// this for minutes at a time, and its text carried its signup link and model
 	// list straight to our users (2026-10-04, glm-5.3-flash:free).
-	{markers: []string{"at concurrency capacity. signed-in and paid accounts are admitted first", "duck.ai daily limit for this exit is used up"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone, Window: 5 * time.Minute}, userMessage: "This model's provider is full right now. Nothing is used up on your side. Retry and another provider will take it, or try again in a few minutes."},
+	{markers: []string{"at concurrency capacity. signed-in and paid accounts are admitted first", "duck.ai daily limit for this exit is used up"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone, Window: 5 * time.Minute}, userMessage: providerFullMessage},
 	// A free key capped per hour across all its free ids (a 403) disabled six of
 	// eight lanes within minutes of their first sync (2026-09-26). Markers from
 	// QUARTER_HOUR_WINDOW_MARKERS.
 	// An image horde puts an address into timeout for a few minutes after a burst;
 	// every request until then is refused, and the lane is fine afterwards.
-	{markers: []string{"due to abuse prevention, your ip address has been put into timeout"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone, Window: 5 * time.Minute}, userMessage: "This model's provider is full right now. Nothing is used up on your side. Retry and another provider will take it, or try again in a few minutes."},
+	{markers: []string{"due to abuse prevention, your ip address has been put into timeout"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone, Window: 5 * time.Minute}, userMessage: providerFullMessage},
 	// Our own proxy shards announce an exhausted hourly allowance this way.
 	{markers: []string{"shard exit at rph limit", "sign up for free to continue"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone, Window: 15 * time.Minute}, userMessage: "This model is at its provider's hourly limit right now. Nothing is used up on your side. Retry and another provider will take it."},
 	// A free lane whose upstream keeps answering that free capacity is limited
 	// and paid credits lift it: a 429 in words, but one lane failed 583
 	// requests against 15 successes all day, so it counts toward the guard.
-	{markers: []string{"add credits for higher, more stable limits"}, class: UpstreamClass{Known: true, Failover: true, Count: CountFailure, Cooldown: true}, userMessage: "This model is at capacity right now. Nothing is used up on your side. Try again in a few moments."},
+	{markers: []string{"add credits for higher, more stable limits"}, class: UpstreamClass{Known: true, Failover: true, Count: CountFailure, Cooldown: true}, userMessage: atCapacityMessage},
 	// Any host, the name did not resolve: nothing this lane serves can be reached
 	// until the record is back, so it leaves rotation at the first failure instead
 	// of waiting for the rate guard. a reseller host rotates its CNAME between backends
@@ -260,10 +281,10 @@ var upstreamRules = []upstreamRule{
 	// the generic 503 default counted every one and pulled the lane.
 	// Gemini web answers a guest 405 on about one call in seven per shard while
 	// busier shards see none; three in a row pulled half the gemini lanes on 2026-10-30.
-	{markers: []string{"upstream returned an empty answer", "free model capacity exhausted", "upstream returned http 405"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone, Cooldown: true}, userMessage: "This model is at capacity right now. Nothing is used up on your side. Try again in a few moments."},
+	{markers: []string{"upstream returned an empty answer", "free model capacity exhausted", "upstream returned http 405"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone, Cooldown: true}, userMessage: atCapacityMessage},
 	// Full slots refill as answers finish; on the rate gate they pulled most lanes
 	// of two shard series on 2026-10-30 while those shards were serving.
-	{markers: []string{"shard busy, retry on another shard", "shard exit at concurrent limit", "this account already has a request running"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone, Window: 30 * time.Second}, userMessage: "This model is at capacity right now. Nothing is used up on your side. Try again in a few moments."},
+	{markers: []string{"shard busy, retry on another shard", "shard exit at concurrent limit", "this account already has a request running"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone, Window: 30 * time.Second}, userMessage: atCapacityMessage},
 	// Any host, rate limits and capacity: fail over, count nothing. One host alone
 	// produced 190k of these in a week; each one disabled a lane the probe
 	// re-enabled five minutes later.
@@ -271,8 +292,8 @@ var upstreamRules = []upstreamRule{
 	// 2026-10-30 while 15 of 53 shards answered; the needed run of passing probes
 	// rarely lands at that rate. The proxy now answers it in under a second, so a
 	// short window fails over at once without the 2026-09-23 first byte stalls.
-	{markers: []string{"请求过于频繁", "当前访客资源不足"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone, Window: 3 * time.Minute}, userMessage: "This model is rate limited right now. Nothing is used up on your side. Try again in a few moments."},
-	{markers: []string{"per 1 second", "parallel requests (", "rate limit reached", "rate limit exceeded", "resource has been exhausted", "temporarily overloaded", "this model is busy right now", "rate_limit_exceeded", "并发上限", "总请求数限制", "上游返回频率限制", "上游文件上传额度已达到限制"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone, Cooldown: true}, userMessage: "This model is rate limited right now. Nothing is used up on your side. Try again in a few moments."},
+	{markers: []string{"请求过于频繁", "当前访客资源不足"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone, Window: 3 * time.Minute}, userMessage: rateLimitedMessage},
+	{markers: []string{"per 1 second", "parallel requests (", "rate limit reached", "rate limit exceeded", "resource has been exhausted", "temporarily overloaded", "this model is busy right now", "rate_limit_exceeded", "并发上限", "总请求数限制", "上游返回频率限制", "上游文件上传额度已达到限制"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone, Cooldown: true}, userMessage: rateLimitedMessage},
 	// Any host, the lane cannot serve this model's requests at all (unsupported
 	// parameter, wrong model id, audio model behind a chat route): deterministic
 	// for this lane only, so fail over AND let the rate guard pull it.
@@ -307,8 +328,8 @@ var upstreamRules = []upstreamRule{
 	// Upstream accounts' own allowances: customers read "your free usage is used
 	// up, add credits" as their balance with us.
 	{markers: []string{"per day (beijing time) for this key", "免费账号每日最多消耗", "today's free usage is used up", "free model limit reached", "daily free-model limit reached", "the daily free limit of", "daily token limit reached for this free model", "daily request limit reached", "your free token allowance has been reached", "daily token quota exceeded", "daily token quota is insufficient", "you have used up today's text quota", "free model request limit reached"}, userMessage: "This provider's free allowance for this model is used up until it resets. Nothing is used up on your side. Retry, or pick another provider for this model."},
-	{markers: []string{"requests in progress. wait for one to finish", "requests in progress. no slot freed up", "your organization reached its limit of concurrent requests", "your account has reached its request budget", "you have reached the request limit: maximum", "you've hit the rate limit for free models", "too many requests after rate-limit", "please wait and consider throttling", "inference exceeds tpm/rpm limit", "the request rate limit has been reached", "您的账户已达到速率限制", "目前请求量超限"}, userMessage: "This provider is rate limiting us right now. Nothing is used up on your side. Retry in a moment, or pick another provider for this model."},
-	{markers: []string{"并发容量已满", "号池暂无可用账号容量", "当前模型暂时无可用资源", "当前服务繁忙", "服务繁忙", "服务暂时不可用", "免费账号同时最多执行", "provider capacity is exhausted", "no provider is available", "service temporarily unavailable", "content safety screening is temporarily unavailable", "o modelo grátis está temporariamente indisponível", "free models share a limited site-wide capacity", "the service returned an error. please retry later", "internal error encountered"}, userMessage: "This provider is at capacity right now. Nothing is used up on your side. Retry in a moment, or pick another provider for this model."},
+	{markers: []string{"requests in progress. wait for one to finish", "requests in progress. no slot freed up", "your organization reached its limit of concurrent requests", "your account has reached its request budget", "you have reached the request limit: maximum", "you've hit the rate limit for free models", "too many requests after rate-limit", "please wait and consider throttling", "inference exceeds tpm/rpm limit", "the request rate limit has been reached", "您的账户已达到速率限制", "目前请求量超限"}, userMessage: unreadUpstreamMessageRate},
+	{markers: []string{"并发容量已满", "号池暂无可用账号容量", "当前模型暂时无可用资源", "当前服务繁忙", "服务繁忙", "服务暂时不可用", "免费账号同时最多执行", "provider capacity is exhausted", "no provider is available", "service temporarily unavailable", "content safety screening is temporarily unavailable", "o modelo grátis está temporariamente indisponível", "free models share a limited site-wide capacity", "the service returned an error. please retry later", "internal error encountered"}, userMessage: providerAtCapacityMessage},
 	{markers: []string{"we've detected unusual activity on your account", "the site owner has blocked access based on your browser's signature", "error code: 1010"}, userMessage: "This provider refused our access right now. Your account is fine. Retry, or pick another provider for this model."},
 	{markers: []string{"固定商家的市场商品不可用", "请求的模型不存在或暂未开放", "未指定模型名称", "当前权限不允许使用所请求的模型", "下不允许使用该协议", "refers to a model, but was provided in the 'agent' field", "is deactivated. it needs to be activated"}, userMessage: "This provider does not offer that model right now. Retry, or pick another provider for this model."},
 	{markers: []string{"号池上游拒绝了本次请求", "上游拒绝了本次请求的参数", "参数非法", "请求参数无效：", "max_tokens must be at most", "input should be less than or equal to", "invalid reasoning_effort", "not currently supported", "is not supported by any endpoint", "max_tokens parameter is illegal", "is not supported for"}, userMessage: "This provider rejected one of the request's parameters. Change or drop it, or pick another provider for this model.", withDetail: true},
@@ -316,8 +337,8 @@ var upstreamRules = []upstreamRule{
 	{markers: []string{"暂时无法连接该商家的上游服务", "上游请求失败", "服务请求错误", "没有可用token", "模型无返回结果", "空回不计费", "发送前渠道守卫拒绝了当前渠道", "限流检查暂时不可用", "当前固定商家暂不可用", "固定商家当前不可用", "当前商家暂时不可用", "no permission to access group", "系统异常"}, userMessage: "This provider could not serve the request right now. Nothing is used up on your side. Retry, or pick another provider for this model.", withDetail: true},
 	// Free and daily allowances in each upstream's own wording, read from 60 days of error logs (2026-12-13).
 	{markers: []string{"daily token quota exhausted", "free weekly usage limit", "usage limit for the current free model", "today's text quota", "daily free usage limit reached", "day limit(", "included allowance for", "weekly free usage is used up", "daily free model token limit", "free token allowance for this model", "free quota is used up", "daily usage limit exceeded", "daily limit reached", "free-tier daily limit reached", "kuota gratis harian habis", "limit of the free model quota", "hit the rate limit for free models"}, class: UpstreamClass{Known: true, Failover: true, DisableNow: true}, userMessage: "This provider's free allowance is used up until it resets. It has left rotation, so please retry and another provider will take it."},
-	{markers: []string{"too many concurrent requests", "concurrent request limit reached", "requests at once and", "rpm exhausted", "temporarily rate-limited upstream", "is rate-limiting requests for this model", "total request limit", "exceeded the call rate limit", "rate limit error", "rate-limited or rejected the request", "retry after the retry-after delay", "the lane is busy right now", "every provider within your price limit is busy", "out of quota or cooling down until their limits reset", "free models are busy right now", "todos os modelos grátis estão no limite"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone, Cooldown: true}, userMessage: "This model is rate limited right now. Nothing is used up on your side. Try again in a few moments."},
-	{markers: []string{"server is overloaded", "is overloaded right now", "servers are currently overloaded", "model_queue_full", "model_high_demand", "model_queue_time", "the model is at capacity", "service is busy right now", "at its concurrent-request capacity", "request budgets are temporarily unavailable", "is temporarily unavailable", "no devshard runtimes available", "no available sellers for model", "no upstream target is available", "the model service is temporarily unavailable", "the model provider could not complete the request"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone, Cooldown: true}, userMessage: "This model is at capacity right now. Nothing is used up on your side. Try again in a few moments."},
+	{markers: []string{"too many concurrent requests", "concurrent request limit reached", "requests at once and", "rpm exhausted", "temporarily rate-limited upstream", "is rate-limiting requests for this model", "total request limit", "exceeded the call rate limit", "rate limit error", "rate-limited or rejected the request", "retry after the retry-after delay", "the lane is busy right now", "every provider within your price limit is busy", "out of quota or cooling down until their limits reset", "free models are busy right now", "todos os modelos grátis estão no limite"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone, Cooldown: true}, userMessage: rateLimitedMessage},
+	{markers: []string{"server is overloaded", "is overloaded right now", "servers are currently overloaded", "model_queue_full", "model_high_demand", "model_queue_time", "the model is at capacity", "service is busy right now", "at its concurrent-request capacity", "request budgets are temporarily unavailable", "is temporarily unavailable", "no devshard runtimes available", "no available sellers for model", "no upstream target is available", "the model service is temporarily unavailable", "the model provider could not complete the request"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone, Cooldown: true}, userMessage: atCapacityMessage},
 	// Transport faults and error pages: the lane failed, not the request.
 	{markers: []string{"websocket error", "econnreset", "timeout awaiting response headers", "stopped after 10 redirects", "invalid character '<' looking for beginning of value", "<!doctype html", "unexpected end of json input", "upstream stream interrupted", "no text found in upstream response", "the origin web server returned an invalid or incomplete response", "refused_stream", "upstream returned an error mid-stream", "upstream request failed", "internal server error", "bad response status code", "answered its own error prose", "invalid typesafe answers", "all accounts failed", "the model failed while generating a response", "the model failed to generate a response", "openai_error", "upstream error"}, class: UpstreamClass{Known: true, Failover: true, Count: CountFailure, Cooldown: true}, userMessage: "The provider is busy or refused this request. Retrying usually lands on a different provider."},
 	{markers: []string{"is no longer available on", "unknown provider for model", "has no upstream endpoint url configured", "is currently unavailable.", "the requested model is not available", "degraded function cannot be invoked", "catalog is unavailable", "no worker can fulfill this request"}, class: UpstreamClass{Known: true, Failover: true, DisableNow: true}, userMessage: "This provider can no longer serve this model. We have removed it from rotation, so retry and another provider will take it."},
@@ -552,4 +573,74 @@ func ClassifyUpstreamError(err *types.NewAPIError) UpstreamClass {
 		return UpstreamClass{Known: true, Failover: true, Count: CountFailure, Cooldown: true}
 	}
 	return UpstreamClass{}
+}
+
+// IsCapacityUserMessage reports one of our own sentences for a model that is full or rate limited.
+func IsCapacityUserMessage(msg string) bool {
+	switch msg {
+	case rateLimitedMessage, providersRateLimitedMessage, atCapacityMessage, providerAtCapacityMessage,
+		noCapacityMessage, providerFullMessage, unreadUpstreamMessageRate:
+		return true
+	}
+	return false
+}
+
+// FreeCapacitySuggestion is English like the sentence it extends, so a reader never gets two languages in one message.
+func FreeCapacitySuggestion(c *gin.Context, requested string) string {
+	userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
+	tokenGroup := common.GetContextKeyString(c, constant.ContextKeyTokenGroup)
+	if tokenGroup == "" {
+		tokenGroup = userGroup
+	}
+	groups := []string{tokenGroup}
+	if tokenGroup == "auto" || IsCompositeTokenGroup(tokenGroup) {
+		groups = GetTokenAutoGroups(c, userGroup, tokenGroup)
+	}
+	online := map[string]model.Pricing{}
+	for _, pricing := range model.GetPricing() {
+		online[pricing.ModelName] = pricing
+	}
+	// Same rule the distributor enforces for the key's model list.
+	limitEnabled := common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled)
+	limitValue, _ := common.GetContextKey(c, constant.ContextKeyTokenModelLimit)
+	limit, _ := limitValue.(map[string]bool)
+	allowed := func(name string) bool {
+		return !limitEnabled || limit[name] || limit[ratio_setting.FormatMatchingModelName(name)] || limit[ratio_setting.RoutingMatchModelName(name)]
+	}
+	var parts []string
+	for _, name := range setting.FreeAutoModels() {
+		pricing, ok := online[name]
+		if ok && !strings.EqualFold(name, requested) && allowed(name) && slices.ContainsFunc(groups, func(g string) bool { return slices.Contains(pricing.EnableGroup, g) }) {
+			parts = append(parts, i18n.Translate(i18n.LangEn, i18n.MsgFreeCapacityTryFree, map[string]any{"Model": name}))
+			break
+		}
+	}
+	// A free account is never told to pay.
+	n := len(requested)
+	if n <= 5 || !strings.EqualFold(requested[n-5:], ":free") || common.GetContextKeyInt(c, constant.ContextKeyUserQuota) <= 0 {
+		return strings.Join(parts, " ")
+	}
+	paidName := requested[:n-5]
+	paid, listed := online[paidName]
+	if !listed || !allowed(paidName) {
+		return strings.Join(parts, " ")
+	}
+	for _, group := range groups {
+		if !slices.Contains(paid.EnableGroup, group) {
+			continue
+		}
+		groupRatio := GetUserGroupRatio(userGroup, group)
+		if groupRatio <= 0 {
+			continue
+		}
+		// A model ratio of 1 is 2 dollars per 1M tokens.
+		perMillion := math.Round(paid.ModelRatio*2*groupRatio*1000) / 1000
+		if paid.QuotaType != 0 || paid.BillingMode != "" || paid.BillingExpr != "" || len(paid.GridPricing) > 0 || perMillion <= 0 {
+			parts = append(parts, i18n.Translate(i18n.LangEn, i18n.MsgFreeCapacityTryPaidUnpriced, map[string]any{"Model": paidName}))
+		} else {
+			parts = append(parts, i18n.Translate(i18n.LangEn, i18n.MsgFreeCapacityTryPaid, map[string]any{"Model": paidName, "Price": strconv.FormatFloat(perMillion, 'f', -1, 64)}))
+		}
+		break
+	}
+	return strings.Join(parts, " ")
 }

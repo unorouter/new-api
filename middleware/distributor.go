@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/notify"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -345,7 +346,13 @@ func Distribute() func(c *gin.Context) {
 						// distinguish a model that exists but has all channels disabled
 						// (e.g. auto-disabled on rate limit) from a model that is unknown.
 						if model.ModelHasAnyChannel(modelRequest.Model) {
-							abortWithOpenAiMessage(c, http.StatusServiceUnavailable, fmt.Sprintf("All providers for model %q are busy right now (they hit their rate limit). This is not a spelling error. Please try again in a little while, or switch to another model.", modelRequest.Model), types.ErrorCodeGetChannelFailed)
+							msg := fmt.Sprintf("All providers for model %q are busy right now (they hit their rate limit). This is not a spelling error. Please try again in a little while, or switch to another model.", modelRequest.Model)
+							if notify.IsFreeModel(modelRequest.Model) {
+								if suggestion := service.FreeCapacitySuggestion(c, modelRequest.Model); suggestion != "" {
+									msg += " " + suggestion
+								}
+							}
+							abortWithOpenAiMessage(c, http.StatusServiceUnavailable, msg, types.ErrorCodeGetChannelFailed)
 						} else {
 							// 404, not 503: an unknown model name is the caller's to fix, and
 							// clients (our model tester included) treat 5xx as "retry later"

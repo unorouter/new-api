@@ -345,6 +345,10 @@ func UpdateOption(c fuego.ContextWithBody[dto.OptionUpdateRequest]) (dto.Message
 		if err != nil {
 			return dto.FailMsg(err.Error())
 		}
+	case "FreeAutoModels":
+		if err = setting.CheckFreeAutoModels(option.Value.(string)); err != nil {
+			return dto.FailMsg(err.Error())
+		}
 	case "AutomaticDisableStatusCodes":
 		_, err = operation_setting.ParseHTTPStatusCodeRanges(option.Value.(string))
 		if err != nil {
