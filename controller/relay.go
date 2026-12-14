@@ -977,12 +977,7 @@ func shadowBanRateLimitMessage(c *gin.Context, userId int, modelName string) str
 	c.Header("X-RateLimit-Limit", strconv.Itoa(count))
 	c.Header("X-RateLimit-Remaining", "0")
 	c.Header("X-RateLimit-Reset", strconv.FormatInt(time.Now().Unix()+retryAfter, 10))
-	windowLabel := fmt.Sprintf("%v min", window/60)
-	if window%60 != 0 {
-		windowLabel = fmt.Sprintf("%vs", window)
-	}
-	return fmt.Sprintf("Too many requests. The free tier allows %v request(s) every %v per account on %v - nothing is used up, retry in %vs. The paid %v has no per-minute limit.",
-		count, windowLabel, modelName, retryAfter, strings.TrimSuffix(modelName, ":free"))
+	return middleware.FreeLimitMessage(c, count, window, modelName, retryAfter)
 }
 
 func shouldRetry(c *gin.Context, openaiErr *types.NewAPIError, retryTimes int) bool {

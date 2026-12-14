@@ -16,8 +16,10 @@ import (
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-gonic/gin"
@@ -229,6 +231,25 @@ func FreeModelLimitFor(c *gin.Context, modelName string) (int, int64) {
 	return successMaxCount, duration
 }
 
+// FreeLimitMessage is the free tier rejection. The shadow ban sends the same
+// text, so both must come from here.
+func FreeLimitMessage(c *gin.Context, count int, window int64, modelName string, retryAfter int64) string {
+	// Report the window actually enforced, not the configured one: a
+	// discounted account limited to 45s would otherwise be told "every 1 min".
+	windowLabel := fmt.Sprintf("%v min", window/60)
+	if window%60 != 0 {
+		windowLabel = fmt.Sprintf("%vs", window)
+	}
+	msg := fmt.Sprintf("Too many requests. The free tier allows %v request(s) every %v per account on %v - nothing is used up, retry in %vs. The paid %v has no per-minute limit.",
+		count, windowLabel, modelName, retryAfter, strings.TrimSuffix(modelName, ":free"))
+	if service.FreeUserVerified(common.GetContextKeyBool(c, constant.ContextKeyUserHasIdentity),
+		common.GetContextKeyInt(c, constant.ContextKeyUserUsedQuota),
+		common.GetContextKeyString(c, constant.ContextKeyUserEmail)) {
+		return msg
+	}
+	return msg + " " + i18n.T(c, i18n.MsgRateLimitFreeLinkTip, map[string]any{"Url": system_setting.UserLinkBase() + "/settings"})
+}
+
 func perModelRateLimit(c *gin.Context) bool {
 	if !setting.HasModelRateLimits() {
 		return true
@@ -330,7 +351,6 @@ func perModelRateLimit(c *gin.Context) bool {
 	}
 
 	if !allowed {
-		paidName := strings.TrimSuffix(mr.Model, ":free")
 		if retryAfter <= 0 {
 			retryAfter = duration
 		}
@@ -338,14 +358,7 @@ func perModelRateLimit(c *gin.Context) bool {
 		c.Header("X-RateLimit-Limit", strconv.Itoa(successMaxCount))
 		c.Header("X-RateLimit-Remaining", "0")
 		c.Header("X-RateLimit-Reset", strconv.FormatInt(time.Now().Unix()+retryAfter, 10))
-		// Report the window actually enforced, not the configured one: a
-		// discounted account limited to 45s would otherwise be told "every 1 min".
-		windowLabel := fmt.Sprintf("%v min", duration/60)
-		if duration%60 != 0 {
-			windowLabel = fmt.Sprintf("%vs", duration)
-		}
-		msg := fmt.Sprintf("Too many requests. The free tier allows %v request(s) every %v per account on %v - nothing is used up, retry in %vs. The paid %v has no per-minute limit.",
-			successMaxCount, windowLabel, mr.Model, retryAfter, paidName)
+		msg := FreeLimitMessage(c, successMaxCount, duration, mr.Model, retryAfter)
 		// Surface the rejection in the usage logs (aborting here skips the
 		// relay's own error logging entirely), once per account, model and
 		// window: a client that retries in a loop otherwise writes one row per
