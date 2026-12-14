@@ -240,7 +240,7 @@ func FreeLimitMessage(c *gin.Context, count int, window int64, modelName string,
 	if window%60 != 0 {
 		windowLabel = fmt.Sprintf("%vs", window)
 	}
-	msg := fmt.Sprintf("Too many requests. The free tier allows %v request(s) every %v per account on %v - nothing is used up, retry in %vs. The paid %v has no per-minute limit.",
+	msg := fmt.Sprintf("Too many requests. The free tier allows %v request(s) every %v per account on %v. Nothing is used up, retry in %vs. The paid %v has no per-minute limit.",
 		count, windowLabel, modelName, retryAfter, strings.TrimSuffix(modelName, ":free"))
 	if service.FreeUserVerified(common.GetContextKeyBool(c, constant.ContextKeyUserHasIdentity),
 		common.GetContextKeyInt(c, constant.ContextKeyUserUsedQuota),
