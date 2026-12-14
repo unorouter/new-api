@@ -27,6 +27,9 @@ const (
 	MsgFreeCapacityTryFree         = "free_capacity.try_free"
 	MsgFreeCapacityTryPaid         = "free_capacity.try_paid"
 	MsgFreeCapacityTryPaidUnpriced = "free_capacity.try_paid_unpriced"
+	MsgFreeCapacityTryAuto         = "free_capacity.try_auto"
+	MsgFreeAutoFull                = "free_auto.full"
+	MsgFreeAutoUnavailable         = "free_auto.unavailable"
 
 	MsgDistributorInvalidRequest               = "distributor.invalid_request"
 	MsgDistributorInvalidChannelId             = "distributor.invalid_channel_id"

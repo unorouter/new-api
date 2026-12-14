@@ -8,7 +8,10 @@ const (
 	ContextKeyPromptTokens    ContextKey = "prompt_tokens"
 	ContextKeyEstimatedTokens ContextKey = "estimated_tokens"
 
-	ContextKeyOriginalModel    ContextKey = "original_model"
+	ContextKeyOriginalModel ContextKey = "original_model"
+	// The :free model serving a free-auto request now, and the ones passed over before it.
+	ContextKeyFreeAutoServed   ContextKey = "free_auto_served"
+	ContextKeyFreeAutoSkipped  ContextKey = "free_auto_skipped"
 	ContextKeyRequestStartTime ContextKey = "request_start_time"
 
 	/* token related keys */

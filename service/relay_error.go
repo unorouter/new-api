@@ -97,6 +97,7 @@ func RecordRelayErrorLog(c *gin.Context, channelId int, err *types.NewAPIError, 
 	AppendRelayLogAdminInfo(c, relayInfo, other)
 	AppendRequestPluginRecord(relayInfo, other)
 	AppendResponseModelLogInfo(relayInfo, other)
+	AppendFreeAutoLogInfo(c, other)
 	AppendTaskPluginContextAuditInfo(c, other)
 	startTime := common.GetContextKeyTime(c, constant.ContextKeyRequestStartTime)
 	if startTime.IsZero() {

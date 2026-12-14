@@ -44,7 +44,7 @@ func wrapMediaLinks(c *gin.Context) bool {
 
 // MarkGeneratedMedia marks the generated media in a response body or stream chunk.
 func MarkGeneratedMedia(c *gin.Context, body []byte) []byte {
-	return aimark.RewriteBodyKnown(body, wrapMediaLinks(c), requestLinks(c))
+	return aimark.RewriteBodyKnown(freeAutoResponseModel(c, body), wrapMediaLinks(c), requestLinks(c))
 }
 
 // MarkGeneratedMediaString is MarkGeneratedMedia for string payloads.

@@ -9,6 +9,9 @@ import (
 	"github.com/QuantumNous/new-api/notify"
 )
 
+const FreeAutoModelName = "free-auto"
+
+// Empty leaves free-auto unknown, so it 404s like any model not offered.
 var freeAutoModels atomic.Pointer[[]string]
 
 func FreeAutoModels() []string {
@@ -16,6 +19,10 @@ func FreeAutoModels() []string {
 		return *list
 	}
 	return nil
+}
+
+func FreeAutoEnabled() bool {
+	return len(FreeAutoModels()) > 0
 }
 
 func FreeAutoModels2JSONString() string {
@@ -30,7 +37,7 @@ func FreeAutoModels2JSONString() string {
 	return string(data)
 }
 
-// Only :free ids, so the option can never name a paid model.
+// Only :free ids, so the option can never route free-auto to a paid model.
 func parseFreeAutoModels(jsonStr string) ([]string, error) {
 	parsed := []string{}
 	if strings.TrimSpace(jsonStr) != "" {

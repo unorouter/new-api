@@ -650,6 +650,9 @@ func FreeCapacitySuggestion(c *gin.Context, requested string) string {
 			break
 		}
 	}
+	if setting.FreeAutoEnabled() && c.Request != nil && c.Request.URL.Path == "/v1/chat/completions" {
+		parts = append(parts, i18n.Translate(i18n.LangEn, i18n.MsgFreeCapacityTryAuto, map[string]any{"Model": setting.FreeAutoModelName}))
+	}
 	// A free account is never told to pay.
 	n := len(requested)
 	if n <= 5 || !strings.EqualFold(requested[n-5:], ":free") || common.GetContextKeyInt(c, constant.ContextKeyUserQuota) <= 0 {
@@ -678,4 +681,44 @@ func FreeCapacitySuggestion(c *gin.Context, requested string) string {
 		break
 	}
 	return strings.Join(parts, " ")
+}
+
+// Account faults on our side (auth, billing, suspension) keep their own message.
+func IsFreeCapacityFailure(err *types.NewAPIError) bool {
+	if err == nil || err.GetErrorType() == types.ErrorTypeNewAPIError {
+		return false
+	}
+	if types.IsUpstreamModerationError(err) || types.IsSharedFilterModerationError(err) {
+		return false
+	}
+	class := ClassifyUpstreamError(err)
+	if class.ContextCap || class.DisableNow || class.OutOfCredit {
+		return false
+	}
+	if class.Window > 0 || class.Cooldown {
+		return true
+	}
+	switch err.StatusCode {
+	case 408, 429, 503:
+		return true
+	}
+	return false
+}
+
+// IsCallerFault reports an error only the caller can fix, which no other lane changes.
+func IsCallerFault(err *types.NewAPIError) bool {
+	if err == nil {
+		return false
+	}
+	if types.IsUpstreamModerationError(err) || types.IsSharedFilterModerationError(err) {
+		return true
+	}
+	class := ClassifyUpstreamError(err)
+	if class.ContextCap {
+		return true
+	}
+	if class.Known {
+		return !class.Cooldown && !class.DisableNow && class.Window == 0 && class.Count == CountNone
+	}
+	return err.StatusCode == 400 || err.StatusCode == 413 || err.StatusCode == 422
 }

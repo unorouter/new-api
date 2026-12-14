@@ -161,3 +161,15 @@ func OnlyJSONKeepaliveWritten(c *gin.Context) bool {
 	sent := c.GetInt(jsonKeepaliveBytesKey)
 	return sent > 0 && c.Writer.Size() == sent
 }
+
+const ssePingBytesKey = "sse_ping_bytes"
+
+// OnlyKeepaliveWritten reports that the client got nothing but JSON padding or SSE pings, so no model output yet.
+func OnlyKeepaliveWritten(c *gin.Context) bool {
+	sent := c.GetInt(jsonKeepaliveBytesKey) + c.GetInt(ssePingBytesKey)
+	// The keepalive goroutine pings on a copied context, so its count lives there.
+	if writer := keepAliveWriter(c); writer != nil {
+		sent += writer.pingContext.GetInt(ssePingBytesKey)
+	}
+	return sent > 0 && c.Writer.Size() == sent
+}

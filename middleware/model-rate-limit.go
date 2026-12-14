@@ -258,22 +258,134 @@ func FreeLimitMessage(c *gin.Context, count int, window int64, modelName string,
 	return msg + " " + i18n.T(c, i18n.MsgRateLimitFreeTagTip, map[string]any{"Url": system_setting.UserLinkBase() + "/discord", "Pct": serverTagWindowPct})
 }
 
-func perModelRateLimit(c *gin.Context) bool {
-	if !setting.HasModelRateLimits() {
-		return true
-	}
+func freeModelLimitExempt(c *gin.Context) (types.UserSetting, bool, bool) {
+	userSetting, hasUserSetting := common.GetContextKeyType[types.UserSetting](c, constant.ContextKeyUserSetting)
 	// The ONLY exemption is the explicit per-user UnlimitedFreeModels grant.
 	// No role or balance bypass: infrastructure accounts (guest-token owner,
 	// autotest) get the grant instead, so every exemption is visible in the
 	// user's setting and revocable from the admin drawer.
-	userSetting, hasUserSetting := common.GetContextKeyType[types.UserSetting](c, constant.ContextKeyUserSetting)
 	if hasUserSetting && userSetting.UnlimitedFreeModels {
-		return true
+		return userSetting, hasUserSetting, true
 	}
 	// A full 100% window discount is no wait at all. Handled here rather than in
 	// discountedDuration, which floors at one second and so could never express it.
 	if hasUserSetting &&
 		types.ClampFreeRateLimitWindowPct(userSetting.FreeRateLimitWindowPct) >= types.MaxFreeRateLimitWindowPct {
+		return userSetting, hasUserSetting, true
+	}
+	return userSetting, hasUserSetting, false
+}
+
+func rateLimitedModelFor(name string) (string, bool) {
+	limited, found := setting.ResolveRateLimitedModel(name)
+	if !found {
+		// Channel lookup strips @key:value modifiers and reasoning suffixes; without the
+		// same fallback here `x:free@temperature:0.7` was served as x:free with no bucket.
+		limited, found = setting.ResolveRateLimitedModel(ratio_setting.RoutingMatchModelName(name))
+	}
+	return limited, found
+}
+
+type freeModelSlot struct {
+	key      string
+	member   string
+	max      int
+	duration int64
+}
+
+// reserveFreeModelSlot returns a zero slot when limited has no per account limit.
+func reserveFreeModelSlot(c *gin.Context, limited string, userSetting types.UserSetting, hasUserSetting bool) (slot freeModelSlot, ok bool, retryAfter int64) {
+	_, successMaxCount, windowMinutes, found := setting.GetModelRateLimit(limited)
+	if !found || successMaxCount <= 0 {
+		return freeModelSlot{}, true, 0
+	}
+	if windowMinutes <= 0 {
+		windowMinutes = setting.ModelRequestRateLimitDurationMinutes
+	}
+	duration := int64(windowMinutes * 60)
+	// Per-user discount (the server-tag perk). Shortens the WAIT rather than
+	// raising the count, because most free models sit at 1 request per window
+	// and a percentage off 1 is still 1.
+	if hasUserSetting {
+		duration = discountedDuration(duration, userSetting.FreeRateLimitWindowPct)
+	}
+	userId := strconv.Itoa(c.GetInt("id"))
+	slot = freeModelSlot{max: successMaxCount, duration: duration}
+	ok = true
+	// MODELW is a distinct namespace from the retired MODEL list keys: a ZADD
+	// against a leftover list would fail WRONGTYPE.
+	slot.key = fmt.Sprintf("rateLimit:MODELW:%s:%s", userId, limited)
+	if common.RedisEnabled {
+		// The slot is claimed HERE, not after the upstream answers. A check that
+		// only records on completion leaves the whole upstream latency (17-56s on
+		// free lanes) as a window where every concurrent request sees an empty
+		// bucket, which let one account run 5 "1/min" requests in 8 seconds.
+		slot.member = fmt.Sprintf("%d:%s", time.Now().UnixNano(), common.GetRandomString(8))
+		ctx := context.Background()
+		allowed, remaining, err := limiter.New(ctx, common.RDB).
+			Reserve(ctx, slot.key, successMaxCount, time.Duration(duration)*time.Second, slot.member)
+		if err == nil {
+			ok = allowed
+			retryAfter = int64(remaining.Seconds())
+			if !allowed && remaining > 0 && retryAfter < 1 {
+				retryAfter = 1
+			}
+		}
+	} else {
+		// Already race-free: Request() checks and records under one mutex.
+		slot.key = fmt.Sprintf("rateLimit:MODEL:%s:%s", userId, limited)
+		inMemoryRateLimiter.Init(inMemoryCleanupHorizon)
+		ok = inMemoryRateLimiter.Request(slot.key+"_check", successMaxCount, duration)
+	}
+	return slot, ok, retryAfter
+}
+
+func holdFreeModelSlot(c *gin.Context, slot freeModelSlot) {
+	c.Set(perModelRateLimitKeyMark, slot.key)
+	c.Set(perModelRateLimitMaxMark, slot.max)
+	c.Set(perModelRateLimitDurationMark, slot.duration)
+	c.Set(perModelRateLimitMemberMark, slot.member)
+}
+
+// ClaimFreeModelSlot moves the request's free tier slot to modelName and keeps the old one when modelName is at its limit.
+func ClaimFreeModelSlot(c *gin.Context, modelName string) bool {
+	if !setting.ModelRequestRateLimitEnabled || !setting.HasModelRateLimits() {
+		return true
+	}
+	userSetting, hasUserSetting, exempt := freeModelLimitExempt(c)
+	if exempt {
+		return true
+	}
+	slot := freeModelSlot{}
+	if limited, found := rateLimitedModelFor(modelName); found {
+		var ok bool
+		if slot, ok, _ = reserveFreeModelSlot(c, limited, userSetting, hasUserSetting); !ok {
+			return false
+		}
+	}
+	ReleaseFreeModelSlot(c)
+	holdFreeModelSlot(c, slot)
+	return true
+}
+
+func ReleaseFreeModelSlot(c *gin.Context) {
+	if held, member := c.GetString(perModelRateLimitKeyMark), c.GetString(perModelRateLimitMemberMark); held != "" && member != "" && common.RedisEnabled {
+		ctx := context.Background()
+		_ = limiter.New(ctx, common.RDB).Release(ctx, held, member)
+	}
+	holdFreeModelSlot(c, freeModelSlot{})
+}
+
+func perModelRateLimit(c *gin.Context) bool {
+	if !setting.HasModelRateLimits() {
+		return true
+	}
+	// free-auto admission already holds the slot of the model it picked.
+	if c.GetBool(freeAutoClaimedMark) {
+		return true
+	}
+	userSetting, hasUserSetting, exempt := freeModelLimitExempt(c)
+	if exempt {
 		return true
 	}
 	// Read the model exactly as the distributor does: a second reader that matched
@@ -301,62 +413,16 @@ func perModelRateLimit(c *gin.Context) bool {
 	if mr.Model == "" {
 		return true
 	}
-	limited, found := setting.ResolveRateLimitedModel(mr.Model)
-	if !found {
-		// Channel lookup strips @key:value modifiers and reasoning suffixes; without the
-		// same fallback here `x:free@temperature:0.7` was served as x:free with no bucket.
-		limited, found = setting.ResolveRateLimitedModel(ratio_setting.RoutingMatchModelName(mr.Model))
-	}
+	limited, found := rateLimitedModelFor(mr.Model)
 	if !found {
 		return true
 	}
 	mr.Model = limited
-	_, successMaxCount, windowMinutes, found := setting.GetModelRateLimit(mr.Model)
-	if !found || successMaxCount <= 0 {
+	slot, allowed, retryAfter := reserveFreeModelSlot(c, mr.Model, userSetting, hasUserSetting)
+	if slot.max <= 0 {
 		return true
 	}
-
-	if windowMinutes <= 0 {
-		windowMinutes = setting.ModelRequestRateLimitDurationMinutes
-	}
-	duration := int64(windowMinutes * 60)
-	// Per-user discount (the server-tag perk). Shortens the WAIT rather than
-	// raising the count, because most free models sit at 1 request per window
-	// and a percentage off 1 is still 1.
-	if hasUserSetting {
-		duration = discountedDuration(duration, userSetting.FreeRateLimitWindowPct)
-	}
-	userId := strconv.Itoa(c.GetInt("id"))
-
-	allowed := true
-	// Real remaining wait from the limiter (0 = unknown -> full window fallback).
-	var retryAfter int64
-	// MODELW is a distinct namespace from the retired MODEL list keys: a ZADD
-	// against a leftover list would fail WRONGTYPE.
-	key := fmt.Sprintf("rateLimit:MODELW:%s:%s", userId, mr.Model)
-	member := ""
-	if common.RedisEnabled {
-		// The slot is claimed HERE, not after the upstream answers. A check that
-		// only records on completion leaves the whole upstream latency (17-56s on
-		// free lanes) as a window where every concurrent request sees an empty
-		// bucket, which let one account run 5 "1/min" requests in 8 seconds.
-		member = fmt.Sprintf("%d:%s", time.Now().UnixNano(), common.GetRandomString(8))
-		ctx := context.Background()
-		ok, remaining, err := limiter.New(ctx, common.RDB).
-			Reserve(ctx, key, successMaxCount, time.Duration(duration)*time.Second, member)
-		if err == nil {
-			allowed = ok
-			retryAfter = int64(remaining.Seconds())
-			if !ok && remaining > 0 && retryAfter < 1 {
-				retryAfter = 1
-			}
-		}
-	} else {
-		// Already race-free: Request() checks and records under one mutex.
-		key = fmt.Sprintf("rateLimit:MODEL:%s:%s", userId, mr.Model)
-		inMemoryRateLimiter.Init(inMemoryCleanupHorizon)
-		allowed = inMemoryRateLimiter.Request(key+"_check", successMaxCount, duration)
-	}
+	successMaxCount, duration, key := slot.max, slot.duration, slot.key
 
 	if !allowed {
 		if retryAfter <= 0 {
@@ -396,10 +462,7 @@ func perModelRateLimit(c *gin.Context) bool {
 		return false
 	}
 
-	c.Set(perModelRateLimitKeyMark, key)
-	c.Set(perModelRateLimitMaxMark, successMaxCount)
-	c.Set(perModelRateLimitDurationMark, duration)
-	c.Set(perModelRateLimitMemberMark, member)
+	holdFreeModelSlot(c, slot)
 	return true
 }
 

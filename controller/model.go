@@ -22,6 +22,7 @@ import (
 	relaydto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
@@ -387,6 +388,12 @@ func ListModels(c *gin.Context, modelType int) {
 			NextPageToken: nil,
 		})
 	default:
+		// free-auto only routes chat completions, so only the OpenAI list names it.
+		if setting.FreeAutoEnabled() && slices.ContainsFunc(userModelNames, func(name string) bool {
+			return slices.Contains(setting.FreeAutoModels(), name)
+		}) {
+			userOpenAiModels = append(userOpenAiModels, buildOpenAIModel(setting.FreeAutoModelName, ownerByModel))
+		}
 		c.JSON(200, dto.OpenAIModelList{
 			Object: "list",
 			Data:   userOpenAiModels,

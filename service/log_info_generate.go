@@ -4,8 +4,8 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/http"
-	"sort"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -225,6 +225,7 @@ func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, m
 
 	AppendRelayLogAdminInfo(ctx, relayInfo, other)
 	AppendResponseModelLogInfo(relayInfo, other)
+	AppendFreeAutoLogInfo(ctx, other)
 	appendRequestPath(ctx, relayInfo, other)
 	AppendClientAttribution(ctx, other)
 	appendRequestConversionChain(relayInfo, other)

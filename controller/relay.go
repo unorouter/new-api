@@ -7,6 +7,7 @@ import (
 	"log"
 	"math/rand"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -234,6 +235,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			// after both log writers above, so the upstream's exact text is still what
 			// triage reads.
 			upstreamClass := service.ClassifyUpstreamError(newAPIError)
+			freeAutoFull := common.GetContextKeyString(c, constant.ContextKeyFreeAutoServed) != "" && freeCapacityFailure(c, newAPIError)
 			capacity := false
 			if userMessage, ok := service.UpstreamUserMessage(newAPIError); ok {
 				newAPIError.SetMessage(userMessage)
@@ -249,8 +251,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 				}
 			}
 			requested := common.GetContextKeyString(c, constant.ContextKeyOriginalModel)
-			if notify.IsFreeModel(requested) && (!c.Writer.Written() || helper.OnlyJSONKeepaliveWritten(c)) &&
-				(capacity || newAPIError.Error() == fmt.Sprintf(allProvidersBusyMessage, requested)) {
+			switch {
+			case freeAutoFull && (!c.Writer.Written() || helper.OnlyKeepaliveWritten(c)):
+				newAPIError.SetMessage(i18n.T(c, i18n.MsgFreeAutoFull))
+			case notify.IsFreeModel(requested) && (!c.Writer.Written() || helper.OnlyJSONKeepaliveWritten(c)) &&
+				(capacity || newAPIError.Error() == fmt.Sprintf(allProvidersBusyMessage, requested)):
 				if suggestion := service.FreeCapacitySuggestion(c, requested); suggestion != "" {
 					newAPIError.SetMessage(newAPIError.Error() + " " + suggestion)
 				}
@@ -457,6 +462,24 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	relayInfo.SetEstimatePromptTokens(tokens)
 	relayInfo.SetRequestShape(meta)
 
+	freeAuto := common.GetContextKeyString(c, constant.ContextKeyFreeAutoServed) != ""
+	if freeAuto {
+		if _, fitErr := freeAutoModelFits(c, relayInfo, tokens, meta); fitErr != nil {
+			next, _, walkErr := advanceFreeAuto(c, relayInfo, tokens, meta)
+			switch {
+			case walkErr != nil:
+				newAPIError = walkErr
+				return
+			case next == "" && fitErr.GetErrorCode() == "context_length_exceeded":
+				newAPIError = fitErr
+				return
+			case next == "":
+				newAPIError = freeAutoFullError(c)
+				return
+			}
+		}
+	}
+
 	// A prompt past the model's window fails on every lane, and each lane it visits
 	// waits out a first-byte timeout and takes a failure for it. The margin covers
 	// estimator error.
@@ -465,10 +488,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	generation := relayInfo.RelayMode == relayconstant.RelayModeChatCompletions || relayInfo.RelayMode == relayconstant.RelayModeCompletions ||
 		relayInfo.RelayMode == relayconstant.RelayModeResponses || relayInfo.RelayMode == relayconstant.RelayModeDecisions ||
 		relayInfo.RelayFormat == types.RelayFormatClaude || relayInfo.RelayFormat == types.RelayFormatGemini
-	if window := model.GetCachedModelLimits(relayInfo.OriginModelName).ContextLength; generation && window > 0 && tokens > window+window/10 {
-		newAPIError = types.NewErrorWithStatusCode(
-			fmt.Errorf("This request is about %d tokens and %s accepts at most %d. Shorten the conversation or start a new session, then retry.", tokens, relayInfo.OriginModelName, window),
-			"context_length_exceeded", http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+	if windowErr := contextWindowError(relayInfo.OriginModelName, tokens); generation && windowErr != nil {
+		newAPIError = windowErr
 		return
 	}
 
@@ -479,6 +500,12 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 
 	// common.SetContextKey(c, constant.ContextKeyTokenCountMeta, meta)
+
+	// freeAutoModelFits priced this model free, so only a price change in between lands here.
+	if freeAuto && !priceData.FreeModel {
+		newAPIError = freeAutoFullError(c)
+		return
+	}
 
 	if priceData.FreeModel {
 		// Two independent routes to the same shadow ban: the per-account abuse flag,
@@ -495,6 +522,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		freeVerified := service.FreeUserVerified(relayInfo.UserHasIdentity, relayInfo.UserUsedQuota, relayInfo.UserEmail)
 		farmBanned := relayInfo.UserId > 0 && !relayInfo.UserSetting.UnlimitedFreeModels && relayInfo.UserQuota <= 0 &&
 			service.FreeFarmBanned(c, relayInfo.UserId, freeVerified, relayInfo.UserHasStrongIdentity, relayInfo.UserUsedQuota)
+		if relayInfo.UserQuota <= 0 && (relayInfo.UserSetting.BlockFreeWhenNoQuota || farmBanned) && freeAuto {
+			newAPIError = freeAutoFullError(c)
+			return
+		}
 		if relayInfo.UserQuota <= 0 && (relayInfo.UserSetting.BlockFreeWhenNoQuota || farmBanned) {
 			// Shadow ban: return the same 429 rate-limit response a throttled free
 			// user gets, so an abuser cannot tell they are specifically blocked.
@@ -505,7 +536,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			return
 		}
 		spent := relayInfo.UserUsedQuota > 0 || relayInfo.UserQuota > 0
-		if relayInfo.UserId > 0 && !relayInfo.UserSetting.UnlimitedFreeModels &&
+		// A free-auto model passed the fair share check when it was picked.
+		if !freeAuto && relayInfo.UserId > 0 && !relayInfo.UserSetting.UnlimitedFreeModels &&
 			!service.FreeFairShareAdmit(relayInfo.UserId, relayInfo.OriginModelName,
 				service.FreeFairShareWeightPct(spent, relayInfo.UserHasIdentity, freeVerified)) {
 			newAPIError = types.NewErrorWithStatusCode(
@@ -587,148 +619,187 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	if notify.IsFreeModel(relayInfo.OriginModelName) && common.FreeRetryTimes > retryBudget {
 		retryBudget = common.FreeRetryTimes
 	}
-	for ; retryParam.GetRetry() <= retryBudget; retryParam.IncreaseRetry() {
-		if attempts >= common.MaxTotalRelayAttempts {
-			logger.LogError(c, fmt.Sprintf("relay attempt ceiling reached (%d attempts across groups), giving up", attempts))
-			break
-		}
-		// Opt-in per-user ceiling on how long the whole chain may spend hunting for
-		// a first byte. Checked before starting another attempt rather than
-		// interrupting one in flight: an attempt that already has headers is
-		// streaming a real answer and must be left alone.
-		if chainWait := hosttypes.ClampFirstTokenSeconds(relayInfo.UserSetting.MaxChainFirstTokenSeconds); chainWait > 0 && attempts > 0 {
-			elapsed := time.Since(common.GetContextKeyTime(c, constant.ContextKeyRequestStartTime))
-			if elapsed >= time.Duration(chainWait)*time.Second {
-				logger.LogError(c, fmt.Sprintf("relay chain first-token budget reached (%s of %ds after %d attempts), giving up", elapsed.Truncate(time.Millisecond), chainWait, attempts))
+	// The picked model lost its last lane before routing, so free-auto moves on at once.
+	skipAttempts := c.GetBool(middleware.FreeAutoNoLaneKey)
+	if skipAttempts {
+		c.Set(freeCapacityExhaustedKey, true)
+		newAPIError = freeAutoFullError(c)
+	}
+	for {
+		for ; !skipAttempts && retryParam.GetRetry() <= retryBudget; retryParam.IncreaseRetry() {
+			if attempts >= common.MaxTotalRelayAttempts {
+				logger.LogError(c, fmt.Sprintf("relay attempt ceiling reached (%d attempts across groups), giving up", attempts))
 				break
 			}
-		}
-		attempts++
-		relayInfo.StreamStatus = nil
-		relayInfo.PerformanceBusinessRejection = false
-		relayInfo.PerformanceOutputTokens = 0
-		relayInfo.PerformanceInputTokens = 0
-		relayInfo.PerformanceCacheReadTokens = 0
-		relayInfo.RetryIndex = retryParam.GetRetry()
-		channel, channelErr := getChannel(c, relayInfo, retryParam, triedChannels)
-		if channelErr != nil {
-			logger.LogError(c, channelErr.Error())
-			if relayInfo.LastError != nil {
-				newAPIError = relayInfo.LastError
-			} else {
-				newAPIError = channelErr
-			}
-			break
-		}
-
-		// getChannel may switch auto-group to a paid group on retry (free channel
-		// failed first). If the request was admitted free (no billing session) but
-		// now resolves to a paid group, run pre-consume so the wallet/subscription
-		// gate applies before hitting upstream. Without this a negative-balance user
-		// rides free on the initial ratio-0 group and gets charged post-hoc.
-		if relayInfo.Billing == nil {
-			repriced, priceErr := helper.ModelPriceHelper(c, relayInfo, tokens, meta)
-			if priceErr != nil {
-				newAPIError = types.NewError(priceErr, types.ErrorCodeModelPriceError, types.ErrOptionWithStatusCode(http.StatusBadRequest))
-				break
-			}
-			if !repriced.FreeModel {
-				common.SetContextKey(c, constant.ContextKeyFreeFailoverReprice, true)
-				newAPIError = service.PreConsumeBilling(c, repriced.QuotaToPreConsume, relayInfo)
-				if newAPIError != nil {
+			// Opt-in per-user ceiling on how long the whole chain may spend hunting for
+			// a first byte. Checked before starting another attempt rather than
+			// interrupting one in flight: an attempt that already has headers is
+			// streaming a real answer and must be left alone.
+			if chainWait := hosttypes.ClampFirstTokenSeconds(relayInfo.UserSetting.MaxChainFirstTokenSeconds); chainWait > 0 && attempts > 0 {
+				elapsed := time.Since(common.GetContextKeyTime(c, constant.ContextKeyRequestStartTime))
+				if elapsed >= time.Duration(chainWait)*time.Second {
+					logger.LogError(c, fmt.Sprintf("relay chain first-token budget reached (%s of %ds after %d attempts), giving up", elapsed.Truncate(time.Millisecond), chainWait, attempts))
 					break
 				}
 			}
+			attempts++
+			relayInfo.StreamStatus = nil
+			relayInfo.PerformanceBusinessRejection = false
+			relayInfo.PerformanceOutputTokens = 0
+			relayInfo.PerformanceInputTokens = 0
+			relayInfo.PerformanceCacheReadTokens = 0
+			relayInfo.RetryIndex = retryParam.GetRetry()
+			channel, channelErr := getChannel(c, relayInfo, retryParam, triedChannels)
+			if channelErr != nil {
+				logger.LogError(c, channelErr.Error())
+				if relayInfo.LastError != nil {
+					newAPIError = relayInfo.LastError
+				} else {
+					newAPIError = channelErr
+				}
+				break
+			}
+
+			// getChannel may switch auto-group to a paid group on retry (free channel
+			// failed first). If the request was admitted free (no billing session) but
+			// now resolves to a paid group, run pre-consume so the wallet/subscription
+			// gate applies before hitting upstream. Without this a negative-balance user
+			// rides free on the initial ratio-0 group and gets charged post-hoc.
+			if relayInfo.Billing == nil {
+				repriced, priceErr := helper.ModelPriceHelper(c, relayInfo, tokens, meta)
+				if priceErr != nil {
+					newAPIError = types.NewError(priceErr, types.ErrorCodeModelPriceError, types.ErrOptionWithStatusCode(http.StatusBadRequest))
+					break
+				}
+				// free-auto must never charge, so a paid group means this model has no free room.
+				if !repriced.FreeModel && freeAuto {
+					c.Set(freeCapacityExhaustedKey, true)
+					newAPIError = types.NewErrorWithStatusCode(fmt.Errorf("no free group has room for model %s", relayInfo.OriginModelName), types.ErrorCodeGetChannelFailed, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+					break
+				}
+				if !repriced.FreeModel {
+					common.SetContextKey(c, constant.ContextKeyFreeFailoverReprice, true)
+					newAPIError = service.PreConsumeBilling(c, repriced.QuotaToPreConsume, relayInfo)
+					if newAPIError != nil {
+						break
+					}
+				}
+			}
+
+			service.AppendUsedChannel(c, channel.Id)
+			if billingErr := service.PrepareTieredBillingForSelectedGroup(c, relayInfo); billingErr != nil {
+				newAPIError = billingErr
+				break
+			}
+			triedChannels[channel.Id] = true
+			bodyStorage, bodyErr := common.GetBodyStorage(c)
+			if bodyErr != nil {
+				// Ensure consistent 413 for oversized bodies even when error occurs later (e.g., retry path)
+				if common.IsRequestBodyTooLargeError(bodyErr) || errors.Is(bodyErr, common.ErrRequestBodyTooLarge) {
+					newAPIError = types.NewErrorWithStatusCode(bodyErr, types.ErrorCodeReadRequestBodyFailed, http.StatusRequestEntityTooLarge, types.ErrOptionWithSkipRetry())
+				} else if errors.Is(bodyErr, common.ErrLargeBodyBusy) {
+					newAPIError = types.NewErrorWithStatusCode(bodyErr, types.ErrorCodeReadRequestBodyFailed, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+				} else {
+					newAPIError = types.NewErrorWithStatusCode(bodyErr, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+				}
+				break
+			}
+			c.Request.Body = io.NopCloser(bodyStorage)
+
+			// The request plugins' reply checks read the answer this attempt
+			// writes; without a reply instance nothing changes.
+			finishReply := requestplugin.Reply(c, relayFormat, relayInfo)
+			switch relayFormat {
+			case types.RelayFormatOpenAIRealtime:
+				newAPIError = relay.WssHelper(c, relayInfo)
+			case types.RelayFormatClaude:
+				newAPIError = relay.ClaudeHelper(c, relayInfo)
+			case types.RelayFormatGemini:
+				newAPIError = geminiRelayHandler(c, relayInfo)
+			default:
+				newAPIError = relayHandler(c, relayInfo)
+			}
+			finishReply()
+
+			service.ReleaseLane(channel)
+
+			if newAPIError == nil {
+				service.MarkRequestPolicySuccess(c, relayInfo.StreamStatus)
+				relayInfo.LastError = nil
+				// Denominator for every rate-based disable gate, so it must be recorded
+				// regardless of which of those gates happens to be enabled.
+				// channel.Id, not relayInfo.ChannelId: image task channels succeed
+				// without InitChannelMeta, so relayInfo.ChannelMeta can still be nil here.
+				service.RecordChannelSuccess(channel.Id)
+				if cleared := service.RecordLanePromptServed(channel.Id, relayInfo.GetEstimatePromptTokens()); cleared > 0 {
+					logger.LogInfo(c, fmt.Sprintf("channel-guard: lane #%d (%s) served %d tokens, cleared %d long-prompt stall(s)", channel.Id, channel.Name, relayInfo.GetEstimatePromptTokens(), cleared))
+				}
+				// A long request that finished is the denominator the truncation gate
+				// measures against: only requests old enough to meet whatever cuts long
+				// streams belong in that window.
+				if requestRanAtLeast(c, service.ChannelTruncationMinDuration()) {
+					service.RecordChannelLongRequest(channel.Id)
+				}
+				if observed := relayInfo.ResponseModel; observed.Downgrade() {
+					reason := fmt.Sprintf("upstream answered %s with lighter model %s", observed.RequestedModel, observed.ReturnedModel)
+					logger.LogWarn(c, fmt.Sprintf("channel-guard: lane #%d (%s) %s", channel.Id, channel.Name, reason))
+					service.DisableChannel(*types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), reason)
+				}
+				return
+			}
+
+			newAPIError = service.NormalizeViolationFeeError(newAPIError)
+			relayInfo.LastError = newAPIError
+			// The rest of a shared-filter shard series would refuse the same prompt.
+			if types.IsUpstreamModerationError(newAPIError) || service.ClassifyUpstreamError(newAPIError).SeriesWide {
+				for _, id := range model.SharedFilterSiblingIDs(channel.Id) {
+					triedChannels[id] = true
+				}
+			}
+
+			willRetry := shouldRetry(c, newAPIError, retryBudget-retryParam.GetRetry())
+			decision := service.DecideRelayRetry(c, newAPIError, retryBudget-retryParam.GetRetry())
+			if willRetry != (decision.Action == "retry") {
+				// The fork classifies the upstream text, so the recorded decision follows
+				// shouldRetry rather than contradicting what the chain actually did.
+				if willRetry {
+					decision = service.PolicyDecision{Action: "retry", Reason: "upstream_class_failover", Source: "system"}
+				} else {
+					decision = service.PolicyDecision{Action: "stop", Reason: "upstream_class_final", Source: "system"}
+				}
+			}
+			service.RecordPolicyFailure(c, channel.Id, newAPIError, decision)
+			processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError, relayInfo)
+
+			if !willRetry {
+				break
+			}
 		}
 
-		service.AppendUsedChannel(c, channel.Id)
-		if billingErr := service.PrepareTieredBillingForSelectedGroup(c, relayInfo); billingErr != nil {
-			newAPIError = billingErr
+		skipAttempts = false
+		if !freeAutoShouldWalk(c, newAPIError, attempts) {
 			break
 		}
-		triedChannels[channel.Id] = true
-		bodyStorage, bodyErr := common.GetBodyStorage(c)
-		if bodyErr != nil {
-			// Ensure consistent 413 for oversized bodies even when error occurs later (e.g., retry path)
-			if common.IsRequestBodyTooLargeError(bodyErr) || errors.Is(bodyErr, common.ErrRequestBodyTooLarge) {
-				newAPIError = types.NewErrorWithStatusCode(bodyErr, types.ErrorCodeReadRequestBodyFailed, http.StatusRequestEntityTooLarge, types.ErrOptionWithSkipRetry())
-			} else if errors.Is(bodyErr, common.ErrLargeBodyBusy) {
-				newAPIError = types.NewErrorWithStatusCode(bodyErr, types.ErrorCodeReadRequestBodyFailed, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
-			} else {
-				newAPIError = types.NewErrorWithStatusCode(bodyErr, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
-			}
+		from := relayInfo.OriginModelName
+		next, repriced, walkErr := advanceFreeAuto(c, relayInfo, tokens, meta)
+		if walkErr != nil {
+			newAPIError = walkErr
 			break
 		}
-		c.Request.Body = io.NopCloser(bodyStorage)
-
-		// The request plugins' reply checks read the answer this attempt
-		// writes; without a reply instance nothing changes.
-		finishReply := requestplugin.Reply(c, relayFormat, relayInfo)
-		switch relayFormat {
-		case types.RelayFormatOpenAIRealtime:
-			newAPIError = relay.WssHelper(c, relayInfo)
-		case types.RelayFormatClaude:
-			newAPIError = relay.ClaudeHelper(c, relayInfo)
-		case types.RelayFormatGemini:
-			newAPIError = geminiRelayHandler(c, relayInfo)
-		default:
-			newAPIError = relayHandler(c, relayInfo)
-		}
-		finishReply()
-
-		service.ReleaseLane(channel)
-
-		if newAPIError == nil {
-			service.MarkRequestPolicySuccess(c, relayInfo.StreamStatus)
-			relayInfo.LastError = nil
-			// Denominator for every rate-based disable gate, so it must be recorded
-			// regardless of which of those gates happens to be enabled.
-			// channel.Id, not relayInfo.ChannelId: image task channels succeed
-			// without InitChannelMeta, so relayInfo.ChannelMeta can still be nil here.
-			service.RecordChannelSuccess(channel.Id)
-			if cleared := service.RecordLanePromptServed(channel.Id, relayInfo.GetEstimatePromptTokens()); cleared > 0 {
-				logger.LogInfo(c, fmt.Sprintf("channel-guard: lane #%d (%s) served %d tokens, cleared %d long-prompt stall(s)", channel.Id, channel.Name, relayInfo.GetEstimatePromptTokens(), cleared))
-			}
-			// A long request that finished is the denominator the truncation gate
-			// measures against: only requests old enough to meet whatever cuts long
-			// streams belong in that window.
-			if requestRanAtLeast(c, service.ChannelTruncationMinDuration()) {
-				service.RecordChannelLongRequest(channel.Id)
-			}
-			if observed := relayInfo.ResponseModel; observed.Downgrade() {
-				reason := fmt.Sprintf("upstream answered %s with lighter model %s", observed.RequestedModel, observed.ReturnedModel)
-				logger.LogWarn(c, fmt.Sprintf("channel-guard: lane #%d (%s) %s", channel.Id, channel.Name, reason))
-				service.DisableChannel(*types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), reason)
-			}
-			return
-		}
-
-		newAPIError = service.NormalizeViolationFeeError(newAPIError)
-		relayInfo.LastError = newAPIError
-		// The rest of a shared-filter shard series would refuse the same prompt.
-		if types.IsUpstreamModerationError(newAPIError) || service.ClassifyUpstreamError(newAPIError).SeriesWide {
-			for _, id := range model.SharedFilterSiblingIDs(channel.Id) {
-				triedChannels[id] = true
-			}
-		}
-
-		willRetry := shouldRetry(c, newAPIError, retryBudget-retryParam.GetRetry())
-		decision := service.DecideRelayRetry(c, newAPIError, retryBudget-retryParam.GetRetry())
-		if willRetry != (decision.Action == "retry") {
-			// The fork classifies the upstream text, so the recorded decision follows
-			// shouldRetry rather than contradicting what the chain actually did.
-			if willRetry {
-				decision = service.PolicyDecision{Action: "retry", Reason: "upstream_class_failover", Source: "system"}
-			} else {
-				decision = service.PolicyDecision{Action: "stop", Reason: "upstream_class_final", Source: "system"}
-			}
-		}
-		service.RecordPolicyFailure(c, channel.Id, newAPIError, decision)
-		processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError, relayInfo)
-
-		if !willRetry {
+		if next == "" {
 			break
 		}
+		logger.LogInfo(c, fmt.Sprintf("free-auto: %s had no capacity, serving with %s", from, next))
+		if relayInfo.UserId > 0 && !relayInfo.UserSetting.UnlimitedFreeModels {
+			service.RecordFreeFairShareAttempt(relayInfo.UserId, from, true)
+		}
+		c.Set(freeCapacityExhaustedKey, false)
+		priceData = repriced
+		retryParam.ModelName = next
+		retryParam.TokenGroup = relayInfo.TokenGroup
+		retryParam.SetRetry(0)
+		clear(triedChannels)
+		newAPIError = nil
 	}
 
 	useChannel := c.GetStringSlice("use_channel")
@@ -960,6 +1031,7 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 			return nil, types.NewErrorWithStatusCode(fmt.Errorf("The low-cost providers for model \"%s\" are busy right now. The others serving it cost more than %g times as much, so this request was not sent to them and nothing was charged. Retry in a little while, or pin a pricier group on your key to allow them.", info.OriginModelName, common.AutoGroupFailoverMaxRatio), types.ErrorCodeGetChannelFailed, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
 		}
 		if model.ModelHasAnyChannel(info.OriginModelName) {
+			c.Set(freeCapacityExhaustedKey, true)
 			return nil, types.NewErrorWithStatusCode(fmt.Errorf(allProvidersBusyMessage, info.OriginModelName), types.ErrorCodeGetChannelFailed, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
 		}
 		return nil, types.NewError(fmt.Errorf("no available channel for model %s in group %s (retry)", info.OriginModelName, selectGroup), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
@@ -974,6 +1046,102 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 		return nil, newAPIError
 	}
 	return channel, nil
+}
+
+// freeCapacityExhaustedKey marks a request whose model had no lane left at all.
+const freeCapacityExhaustedKey = "free_capacity_exhausted"
+
+// Running out of lanes outranks the last lane's own fault unless the caller caused it.
+func freeCapacityFailure(c *gin.Context, err *types.NewAPIError) bool {
+	if service.IsFreeCapacityFailure(err) {
+		return true
+	}
+	return c.GetBool(freeCapacityExhaustedKey) && !service.IsCallerFault(err)
+}
+
+func contextWindowError(modelName string, tokens int) *types.NewAPIError {
+	window := model.GetCachedModelLimits(modelName).ContextLength
+	if window <= 0 || tokens <= window+window/10 {
+		return nil
+	}
+	return types.NewErrorWithStatusCode(
+		fmt.Errorf("This request is about %d tokens and %s accepts at most %d. Shorten the conversation or start a new session, then retry.", tokens, modelName, window),
+		"context_length_exceeded", http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+}
+
+func freeAutoFullError(c *gin.Context) *types.NewAPIError {
+	c.Header("Retry-After", "60")
+	return newFreeAutoFullError(c)
+}
+
+func newFreeAutoFullError(c *gin.Context) *types.NewAPIError {
+	return types.NewErrorWithStatusCode(errors.New(i18n.T(c, i18n.MsgFreeAutoFull)), types.ErrorCodeRateLimitExceeded,
+		http.StatusTooManyRequests, types.ErrOptionWithSkipRetry())
+}
+
+func freeAutoModelFits(c *gin.Context, info *relaycommon.RelayInfo, tokens int, meta *types.TokenCountMeta) (hosttypes.PriceData, *types.NewAPIError) {
+	if windowErr := contextWindowError(info.OriginModelName, tokens); windowErr != nil {
+		return hosttypes.PriceData{}, windowErr
+	}
+	price, err := helper.ModelPriceHelper(c, info, tokens, meta)
+	if err != nil || !price.FreeModel {
+		return hosttypes.PriceData{}, newFreeAutoFullError(c)
+	}
+	return price, nil
+}
+
+func freeAutoShouldWalk(c *gin.Context, err *types.NewAPIError, attempts int) bool {
+	if common.GetContextKeyString(c, constant.ContextKeyFreeAutoServed) == "" || err == nil || c.Request.Context().Err() != nil {
+		return false
+	}
+	if attempts >= common.MaxTotalRelayAttempts {
+		return false
+	}
+	if !freeCapacityFailure(c, err) {
+		return false
+	}
+	return !c.Writer.Written() || helper.OnlyKeepaliveWritten(c)
+}
+
+func advanceFreeAuto(c *gin.Context, info *relaycommon.RelayInfo, tokens int, meta *types.TokenCountMeta) (string, hosttypes.PriceData, *types.NewAPIError) {
+	models := setting.FreeAutoModels()
+	at := slices.Index(models, info.OriginModelName)
+	if at < 0 {
+		return "", hosttypes.PriceData{}, nil
+	}
+	skipped, _ := common.GetContextKeyType[[]string](c, constant.ContextKeyFreeAutoSkipped)
+	skipped = append(slices.Clone(skipped), info.OriginModelName)
+	for _, candidate := range models[at+1:] {
+		if verdict, _ := middleware.CheckFreeAutoCandidate(c, candidate); verdict != middleware.FreeAutoUsable {
+			skipped = append(skipped, candidate)
+			continue
+		}
+		if err := middleware.RewriteBodyModel(c, candidate); err != nil {
+			middleware.ReleaseFreeModelSlot(c)
+			return "", hosttypes.PriceData{}, types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, middleware.BodyErrorStatus(err), types.ErrOptionWithSkipRetry())
+		}
+		middleware.MarkFreeAutoServed(c, candidate, skipped)
+		info.Request.SetModelName(candidate)
+		info.OriginModelName = candidate
+		info.BillingModelName = ""
+		info.UsingGroup = common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
+		info.TokenGroup = common.GetContextKeyString(c, constant.ContextKeyTokenGroup)
+		if info.TokenGroup == "" {
+			info.TokenGroup = info.UserGroup
+		}
+		// An empty channel meta makes getChannel select for this model instead of reusing the distributor's pick.
+		info.ChannelMeta = &relaycommon.ChannelMeta{}
+		info.LastError = nil
+		info.LongPromptStalls = 0
+		info.ResponseModel = nil
+		common.SetContextKey(c, constant.ContextKeyAutoGroupIndex, 0)
+		common.SetContextKey(c, constant.ContextKeyAutoGroupRetryIndex, 0)
+		if price, fitErr := freeAutoModelFits(c, info, tokens, meta); fitErr == nil {
+			return candidate, price, nil
+		}
+		skipped = append(skipped, candidate)
+	}
+	return "", hosttypes.PriceData{}, nil
 }
 
 const allProvidersBusyMessage = "All providers for model \"%s\" are busy right now (they hit their rate limit). This is not a spelling error. Please try again in a little while, or switch to another model."

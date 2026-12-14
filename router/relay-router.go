@@ -181,6 +181,7 @@ func SetRelayRouter(router *gin.Engine, engine *fuego.Engine) {
 	relayV1Router.Use(middleware.InflightLimit(middleware.InflightRelay))
 	relayV1Router.Use(middleware.SystemPerformanceCheck())
 	relayV1Router.Use(middleware.TokenAuth())
+	relayV1Router.Use(middleware.FreeAutoResolve())
 	relayV1Router.Use(middleware.ModelRequestRateLimit())
 
 	// WebSocket route
