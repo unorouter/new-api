@@ -59,6 +59,17 @@ func applyUsagePostProcessing(info *relaycommon.RelayInfo, usage *dto.Usage, res
 			}
 		}
 	}
+	// Resellers behind any channel type report cache hits in the DeepSeek or Responses fields.
+	if usage.PromptTokensDetails.CachedTokens == 0 {
+		if usage.InputTokensDetails != nil && usage.InputTokensDetails.CachedTokens > 0 {
+			usage.PromptTokensDetails.CachedTokens = usage.InputTokensDetails.CachedTokens
+		} else if usage.PromptCacheHitTokens > 0 {
+			usage.PromptTokensDetails.CachedTokens = usage.PromptCacheHitTokens
+		}
+	}
+	if usage.PromptTokensDetails.CachedTokens > usage.PromptTokens && usage.PromptTokens > 0 {
+		usage.PromptTokensDetails.CachedTokens = usage.PromptTokens
+	}
 }
 
 func extractCachedTokensFromBody(body []byte) (int, bool) {
