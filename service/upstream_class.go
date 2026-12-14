@@ -510,6 +510,41 @@ func IsUnreadUpstreamError(err *types.NewAPIError) bool {
 	return matchUpstreamRule(strings.ToLower(msg)) == nil
 }
 
+// A rule whose sentence blames the request (its size, a parameter, its content)
+// describes the caller's prompt, so a run of them says nothing about the lane.
+var requestFaultSentences = []string{"content grounds", "safety policy", "content filter", "only accepts coding requests", "parameter", "longer than", "length of a single message", "requests this large", "number of turns", "number of messages", "part of your request", "file attachments", "chat completions endpoint", "empty prompt", "output budget"}
+
+// CountsTowardDeadLane reports an upstream failure that says something about the
+// lane rather than the request, the case the dead lane streak in the channel guard
+// counts. Every unread text and every mapped class counts except the caller's own
+// fault (size, parameters, content), a content refusal, a state the whole upstream
+// shares, and anything the gateway itself produced.
+func CountsTowardDeadLane(err *types.NewAPIError) bool {
+	if IsUnreadUpstreamError(err) {
+		return true
+	}
+	if err == nil || err.GetErrorType() == types.ErrorTypeNewAPIError || err.StatusCode == 0 {
+		return false
+	}
+	if strings.HasPrefix(string(err.GetErrorCode()), "channel:") {
+		return false
+	}
+	if err.StatusCode == 413 || err.StatusCode == 451 || types.IsSharedFilterModerationError(err) || types.IsUpstreamModerationError(err) {
+		return false
+	}
+	rule := matchUpstreamRule(strings.ToLower(err.Error()))
+	if rule == nil || rule.class.ContextCap || rule.class.Shared {
+		return false
+	}
+	sentence := strings.ToLower(rule.userMessage)
+	for _, fault := range requestFaultSentences {
+		if strings.Contains(sentence, fault) {
+			return false
+		}
+	}
+	return true
+}
+
 // IsOutOfCreditReason reports whether a recorded disable reason (the upstream's
 // raw error text) means our balance at that upstream is spent.
 func IsOutOfCreditReason(reason string) bool {

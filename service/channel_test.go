@@ -351,8 +351,9 @@ func TestClassifyUpstreamError(t *testing.T) {
 }
 
 // No upstream sentence reaches a customer as written: a rule's wording, the
-// gateway's own channel:* text, or a neutral sentence per status. The streak only
-// counts unread text a lane keeps returning, never a bare status or the caller's 4xx.
+// gateway's own channel:* text, or a neutral sentence per status. The unread streak
+// only counts unread text a lane keeps returning, never a bare status or the caller's
+// 4xx. The dead lane streak adds every mapped lane fault, never the request's own.
 func TestUnreadUpstreamErrors(t *testing.T) {
 	mk := func(msg string, status int) *types.NewAPIError {
 		return types.NewOpenAIError(errors.New(msg), types.ErrorCodeBadResponse, status)
@@ -363,13 +364,17 @@ func TestUnreadUpstreamErrors(t *testing.T) {
 		shown  string
 		kept   bool
 		streak bool
+		dead   bool
 	}{
-		{"unknown 503 gets the neutral sentence", mk("Account billing is busy. Retry shortly.", 503), unreadUpstreamMessageAny, false, true},
-		{"unknown 429 reads as a limit", mk("You have reached your free 5-hour usage limit.", 429), unreadUpstreamMessageRate, false, true},
-		{"bare 429 is a limit, not a streak", mk("", 429), unreadUpstreamMessageRate, false, false},
-		{"unknown 400 keeps the actionable clause", mk("temperature only takes effect with thinking disabled", 400), unreadUpstreamMessage4xx + " The provider said: temperature only takes effect with thinking disabled.", false, false},
-		{"the gateway's own wording passes", types.NewOpenAIError(errors.New("the upstream provider returned an empty reply"), types.ErrorCodeChannelEmptyResponse, 429), "", true, false},
-		{"a mapped allowance never counts", mk("allowance exhausted; add balance or subscribe to keep going", 429), "This provider ran out of credit on their side. That is on us, not you: retry and the request goes to another provider.", false, false},
+		{"unknown 503 gets the neutral sentence", mk("Account billing is busy. Retry shortly.", 503), unreadUpstreamMessageAny, false, true, true},
+		{"unknown 429 reads as a limit", mk("You have reached your free 5-hour usage limit.", 429), unreadUpstreamMessageRate, false, true, true},
+		{"bare 429 is a limit, not a streak", mk("", 429), unreadUpstreamMessageRate, false, false, false},
+		{"unknown 400 keeps the actionable clause", mk("temperature only takes effect with thinking disabled", 400), unreadUpstreamMessage4xx + " The provider said: temperature only takes effect with thinking disabled.", false, false, false},
+		{"the gateway's own wording passes", types.NewOpenAIError(errors.New("the upstream provider returned an empty reply"), types.ErrorCodeChannelEmptyResponse, 429), "", true, false, false},
+		{"a mapped allowance never counts", mk("allowance exhausted; add balance or subscribe to keep going", 429), "This provider ran out of credit on their side. That is on us, not you: retry and the request goes to another provider.", false, false, true},
+		{"a parameter complaint is the request's", mk("请求参数不正确，请检查请求体后重试。", 400), "This provider rejected one of the request's parameters. Retry and it will go to a provider that accepts it.", false, false, false},
+		{"a content refusal is the request's", mk("DataInspectionFailed: input data may contain inappropriate content", 400), upstreamModerationMessage, false, false, false},
+		{"a context cap is the request's", mk("context is too long", 400), "This request is longer than the provider could accept. Shorten the conversation or lower max_tokens, then retry.", false, false, false},
 	}
 	for _, tc := range cases {
 		shown, ok := UpstreamUserMessage(tc.err)
@@ -380,5 +385,6 @@ func TestUnreadUpstreamErrors(t *testing.T) {
 			assert.Equal(t, tc.shown, shown, tc.name)
 		}
 		assert.Equal(t, tc.streak, IsUnreadUpstreamError(tc.err), tc.name)
+		assert.Equal(t, tc.dead, CountsTowardDeadLane(tc.err), tc.name)
 	}
 }

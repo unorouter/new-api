@@ -202,6 +202,8 @@ service/text_quota.go :: absorbPrefixTokens(relayInfo, capInflatedUsage(
 service/text_quota.go :: "prefix_tokens_absorbed"
 web/src/features/channels/lib/channel-form.ts :: settingObj.prefix_tokens
 service/upstream_class.go :: func IsUnreadUpstreamError
+service/upstream_class.go :: func CountsTowardDeadLane
 service/upstream_class.go :: func unreadUpstreamMessage
-service/channel.go :: func RecordUnreadUpstreamError
-controller/relay.go :: service.IsUnreadUpstreamError(err)
+service/channel.go :: func RecordDeadLaneFailure
+service/channel.go :: func NoSuccessWithin
+controller/relay.go :: service.CountsTowardDeadLane(err)

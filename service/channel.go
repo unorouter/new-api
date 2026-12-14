@@ -38,7 +38,8 @@ var emptyResponseFailCounts sync.Map  // channelId -> emptyResponseWindow, fallb
 var channelSuccessCounts sync.Map     // channelId -> emptyResponseWindow, fallback when Redis is unavailable
 var channelFailureCounts sync.Map     // channelId -> emptyResponseWindow, fallback when Redis is unavailable
 var channelFailureStreaks sync.Map    // channelId -> int, fallback when Redis is unavailable
-var channelUnreadErrorCounts sync.Map // channelId -> emptyResponseWindow, fallback when Redis is unavailable
+var channelDeadLaneCounts sync.Map    // channelId -> emptyResponseWindow, fallback when Redis is unavailable
+var channelLastSuccess sync.Map       // channelId -> time.Time, fallback when Redis is unavailable
 var channelTruncationCounts sync.Map  // channelId -> emptyResponseWindow, fallback when Redis is unavailable
 var channelLongRequestCounts sync.Map // channelId -> emptyResponseWindow, fallback when Redis is unavailable
 
@@ -67,20 +68,45 @@ func channelLongRequestCounterKey(channelId int) string {
 	return fmt.Sprintf("channel_long_request:%d", channelId)
 }
 
-func channelUnreadErrorKey(channelId int) string {
-	return fmt.Sprintf("channel_unread_error:%d", channelId)
+func channelDeadLaneKey(channelId int) string {
+	return fmt.Sprintf("channel_dead_lane:%d", channelId)
 }
 
-// UnreadErrorStreakFloor is how many upstream errors no rule can read a lane may
-// return in one counter window, with no success in it, before it is pulled. Such a
-// lane answered the same unknown sentence to everyone for days: one free lane
-// passed "allowance exhausted" to 400 requests over three days (2026-12-13).
-const UnreadErrorStreakFloor = 10
+// DeadLaneStreakFloor is how many lane failures (CountsTowardDeadLane) a lane may
+// return in one counter window, with no success in it, before it is pulled. Lanes
+// answered every request with the same failure for days: one free lane passed
+// "allowance exhausted" to 400 requests over three days, and 16 lanes held 10 to
+// 1,662 failures with no success in a day (2026-12-13, 2026-12-14).
+const DeadLaneStreakFloor = 10
 
-// RecordUnreadUpstreamError counts an unread upstream error on the channel's
-// fixed window and returns the count. A success clears it.
-func RecordUnreadUpstreamError(channelId int) int {
-	return bumpWindowCounter(channelUnreadErrorKey(channelId), &channelUnreadErrorCounts, channelId)
+// RecordDeadLaneFailure counts a lane failure on the channel's fixed window and
+// returns the count. A success clears it.
+func RecordDeadLaneFailure(channelId int) int {
+	return bumpWindowCounter(channelDeadLaneKey(channelId), &channelDeadLaneCounts, channelId)
+}
+
+// DeadLaneQuietPeriod is how long a lane must go without any success before a
+// streak pulls it. One window alone pulled healthy lanes on a ten minute burst of
+// 429s: a 7 day replay tripped five lanes above 90% success that way, and none
+// once the hour was required (2026-12-14).
+const DeadLaneQuietPeriod = time.Hour
+
+func channelLastSuccessKey(channelId int) string {
+	return fmt.Sprintf("channel_last_ok:%d", channelId)
+}
+
+// NoSuccessWithin reports whether the channel served no request in the last d.
+// The record lives twice the quiet period, so a missing one means none.
+func NoSuccessWithin(channelId int, d time.Duration) bool {
+	if common.RedisEnabled {
+		last, err := common.RDB.Get(context.Background(), channelLastSuccessKey(channelId)).Int64()
+		if err != nil {
+			return true
+		}
+		return time.Since(time.Unix(last, 0)) >= d
+	}
+	v, ok := channelLastSuccess.Load(channelId)
+	return !ok || time.Since(v.(time.Time)) >= d
 }
 
 func channelFailureStreakKey(channelId int) string {
@@ -477,9 +503,12 @@ func RecordChannelSuccess(channelId int) {
 	// Any success breaks the run, so the streak must not survive it.
 	resetFailureStreak(channelId)
 	if common.RedisEnabled {
-		common.RDB.Del(context.Background(), channelUnreadErrorKey(channelId))
+		ctx := context.Background()
+		common.RDB.Del(ctx, channelDeadLaneKey(channelId))
+		common.RDB.Set(ctx, channelLastSuccessKey(channelId), time.Now().Unix(), 2*DeadLaneQuietPeriod)
 	}
-	channelUnreadErrorCounts.Delete(channelId)
+	channelDeadLaneCounts.Delete(channelId)
+	channelLastSuccess.Store(channelId, time.Now())
 }
 
 // RecordEmptyResponseFailure bumps the empty-response counter for a channel and
