@@ -22,6 +22,7 @@ const (
 	MsgRateLimitReached      = "rate_limit.reached"
 	MsgRateLimitTotalReached = "rate_limit.total_reached"
 	MsgRateLimitFreeLinkTip  = "rate_limit.free_link_tip"
+	MsgRateLimitFreeTagTip   = "rate_limit.free_tag_tip"
 
 	MsgFreeCapacityTryFree         = "free_capacity.try_free"
 	MsgFreeCapacityTryPaid         = "free_capacity.try_paid"

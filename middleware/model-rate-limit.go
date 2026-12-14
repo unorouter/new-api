@@ -231,6 +231,10 @@ func FreeModelLimitFor(c *gin.Context, modelName string) (int, int64) {
 	return successMaxCount, duration
 }
 
+// serverTagWindowPct mirrors the bot's SERVER_TAG_RATE_LIMIT_PCT default, which
+// new-api only learns per user over HTTP, too slow for every rejection.
+const serverTagWindowPct = 25
+
 // FreeLimitMessage is the free tier rejection. The shadow ban sends the same
 // text, so both must come from here.
 func FreeLimitMessage(c *gin.Context, count int, window int64, modelName string, retryAfter int64) string {
@@ -242,12 +246,16 @@ func FreeLimitMessage(c *gin.Context, count int, window int64, modelName string,
 	}
 	msg := fmt.Sprintf("Too many requests. The free tier allows %v request(s) every %v per account on %v. Nothing is used up, retry in %vs. The paid %v has no per-minute limit.",
 		count, windowLabel, modelName, retryAfter, strings.TrimSuffix(modelName, ":free"))
-	if service.FreeUserVerified(common.GetContextKeyBool(c, constant.ContextKeyUserHasIdentity),
+	if !service.FreeUserVerified(common.GetContextKeyBool(c, constant.ContextKeyUserHasIdentity),
 		common.GetContextKeyInt(c, constant.ContextKeyUserUsedQuota),
 		common.GetContextKeyString(c, constant.ContextKeyUserEmail)) {
+		msg += " " + i18n.T(c, i18n.MsgRateLimitFreeLinkTip, map[string]any{"Url": system_setting.UserLinkBase() + "/settings"})
+	}
+	userSetting, _ := common.GetContextKeyType[types.UserSetting](c, constant.ContextKeyUserSetting)
+	if types.ClampFreeRateLimitWindowPct(userSetting.FreeRateLimitWindowPct) >= serverTagWindowPct {
 		return msg
 	}
-	return msg + " " + i18n.T(c, i18n.MsgRateLimitFreeLinkTip, map[string]any{"Url": system_setting.UserLinkBase() + "/settings"})
+	return msg + " " + i18n.T(c, i18n.MsgRateLimitFreeTagTip, map[string]any{"Url": system_setting.UserLinkBase() + "/discord", "Pct": serverTagWindowPct})
 }
 
 func perModelRateLimit(c *gin.Context) bool {
