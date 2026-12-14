@@ -527,10 +527,10 @@ type GroupUptimeRow struct {
 // span), joined through abilities so a channel's history counts toward every
 // group that publishes it.
 //
-// A group with no transitions in the window is absent from the result rather
-// than 0: silence means "never flipped", which is 100%, and the caller defaults
-// it. Deliberately omits the per-row last_to_status lookup that
-// ChannelDiagnosticStats does, since that is an N+1 and nothing here needs it.
+// Transitions only cover the span BEFORE each flip, so every serving channel also
+// adds its trailing span, from its last transition in the window (or the window
+// start) to now, in its current status. A channel that never flipped therefore
+// counts the whole window, up when enabled and down when disabled.
 func GroupUptimeForModel(modelName string, since int64) (map[string]float64, error) {
 	enabled := common.ChannelStatusEnabled
 	autoDis := common.ChannelStatusAutoDisabled
@@ -553,16 +553,64 @@ func GroupUptimeForModel(modelName string, since int64) (map[string]float64, err
 		return nil, err
 	}
 
-	out := make(map[string]float64, len(rows))
+	var lanes []*groupLaneState
+	err = DB.Table("abilities AS a").
+		Select(`
+			a.`+commonGroupCol+` AS `+commonGroupCol+`,
+			a.channel_id AS channel_id,
+			c.status AS status,
+			COALESCE(MAX(d.created_at), 0) AS last_at
+		`).
+		Joins("JOIN channels AS c ON c.id = a.channel_id").
+		Joins("LEFT JOIN channel_diagnostics AS d ON d.channel_id = a.channel_id AND d.created_at >= ? AND d.probe_only = ?", since, false).
+		Where("a.model = ?", modelName).
+		Group("a." + commonGroupCol + ", a.channel_id, c.status").
+		Scan(&lanes).Error
+	if err != nil {
+		return nil, err
+	}
+
+	up := make(map[string]int64, len(lanes))
+	down := make(map[string]int64, len(lanes))
 	for _, r := range rows {
-		total := r.SecondsUp + r.SecondsDown
-		if total <= 0 {
-			out[r.Group] = 100
+		up[r.Group] += r.SecondsUp
+		down[r.Group] += r.SecondsDown
+	}
+	now := common.GetTimestamp()
+	for _, l := range lanes {
+		span := now - max(since, l.LastAt)
+		if span <= 0 {
 			continue
 		}
-		out[r.Group] = float64(r.SecondsUp) * 100 / float64(total)
+		if l.Status == enabled {
+			up[l.Group] += span
+		} else {
+			down[l.Group] += span
+		}
+	}
+
+	out := make(map[string]float64, len(up)+len(down))
+	for group := range up {
+		out[group] = uptimePercent(up[group], down[group])
+	}
+	for group := range down {
+		out[group] = uptimePercent(up[group], down[group])
 	}
 	return out, nil
+}
+
+type groupLaneState struct {
+	Group     string `gorm:"column:group"`
+	ChannelId int    `gorm:"column:channel_id"`
+	Status    int    `gorm:"column:status"`
+	LastAt    int64  `gorm:"column:last_at"`
+}
+
+func uptimePercent(up, down int64) float64 {
+	if up+down <= 0 {
+		return 100
+	}
+	return float64(up) * 100 / float64(up+down)
 }
 
 func sortDiagnosticStatRows(rows []*ChannelDiagnosticStatRow, orderBy string) {

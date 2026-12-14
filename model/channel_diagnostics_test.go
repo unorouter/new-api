@@ -1,12 +1,18 @@
 package model
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
 )
 
 // ParseStatusReason must pull the numeric upstream status code (and a short
@@ -199,5 +205,87 @@ func TestFlapBackoffSeconds(t *testing.T) {
 	for _, c := range cases {
 		assert.Equalf(t, c.want, FlapBackoffSeconds(c.disables, c.cap),
 			"disables=%d cap=%d", c.disables, c.cap)
+	}
+}
+
+// Group uptime counts each serving channel's span after its last transition in
+// its current status, so a lane that never flipped is 100% (enabled) or 0%
+// (disabled) instead of missing, and a lane that went down and stayed down is
+// charged for the time since. Runs on every configured database.
+func TestGroupUptimeForModelDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			var driver gorm.Dialector
+			switch dialect {
+			case "sqlite":
+				driver = sqlite.Open(filepath.Join(t.TempDir(), "group-uptime.db"))
+			case "mysql":
+				dsn := os.Getenv("TEST_MYSQL_DSN")
+				if dsn == "" {
+					t.Skip("TEST_MYSQL_DSN is not configured")
+				}
+				driver = mysql.Open(dsn)
+			case "postgres":
+				dsn := os.Getenv("TEST_POSTGRES_DSN")
+				if dsn == "" {
+					t.Skip("TEST_POSTGRES_DSN is not configured")
+				}
+				driver = postgres.Open(dsn)
+			}
+			db, err := gorm.Open(driver, &gorm.Config{})
+			require.NoError(t, err)
+			sqlDB, err := db.DB()
+			require.NoError(t, err)
+			previousDB, previousType := DB, common.MainDatabaseType()
+			DB = db
+			common.SetMainDatabaseType(common.DatabaseType(dialect))
+			initCol()
+			t.Cleanup(func() {
+				DB = previousDB
+				common.SetMainDatabaseType(previousType)
+				initCol()
+				assert.NoError(t, db.Migrator().DropTable(&Ability{}, &Channel{}, &ChannelDiagnostic{}))
+				assert.NoError(t, sqlDB.Close())
+			})
+			require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}, &ChannelDiagnostic{}))
+			var version string
+			versionQuery := "SELECT version()"
+			if dialect == "sqlite" {
+				versionQuery = "SELECT sqlite_version()"
+			}
+			require.NoError(t, db.Raw(versionQuery).Scan(&version).Error)
+			t.Logf("database version: %s", version)
+
+			now := common.GetTimestamp()
+			since := now - 1000
+			lanes := []struct {
+				name   string
+				status int
+				group  string
+			}{
+				{"steady", common.ChannelStatusEnabled, "steady"},
+				{"retired", common.ChannelStatusManuallyDisabled, "retired"},
+				{"dropped", common.ChannelStatusAutoDisabled, "dropped"},
+			}
+			ids := map[string]int{}
+			for _, l := range lanes {
+				ch := &Channel{Name: l.name, Status: l.status, Models: "m", Group: l.group}
+				require.NoError(t, db.Create(ch).Error)
+				ids[l.name] = ch.Id
+				require.NoError(t, db.Create(&Ability{Group: l.group, Model: "m", ChannelId: ch.Id, Enabled: l.status == common.ChannelStatusEnabled}).Error)
+			}
+			// "dropped" was up for 400s, went down 600s ago and stayed down.
+			require.NoError(t, db.Create(&ChannelDiagnostic{ChannelId: ids["dropped"], ChannelName: "dropped", ToStatus: common.ChannelStatusAutoDisabled, SecondsInPrevStatus: 400, TriggerSource: ChannelStatusTriggerLiveRequest, CreatedAt: since + 400}).Error)
+			// A probe row never ends the trailing span.
+			require.NoError(t, db.Create(&ChannelDiagnostic{ChannelId: ids["steady"], ChannelName: "steady", ToStatus: common.ChannelStatusEnabled, ProbeOnly: true, TriggerSource: ChannelStatusTriggerScheduledTest, CreatedAt: since + 900}).Error)
+
+			got, err := GroupUptimeForModel("m", since)
+			require.NoError(t, err)
+			assert.InDelta(t, 100.0, got["steady"], 0.01)
+			assert.InDelta(t, 0.0, got["retired"], 0.01)
+			assert.InDelta(t, 40.0, got["dropped"], 1)
+			_, unknown := got["other"]
+			assert.False(t, unknown)
+		})
 	}
 }
