@@ -82,7 +82,7 @@ spec:
           # pinned by this repo's GHCR workflow (deploy job); ArgoCD rolls it out.
           # NEVER set this back to :latest -- a floating tag never changes the manifest, so
           # ArgoCD sees no diff and the deploy silently does not happen.
-          image: ghcr.io/unorouter/new-api:e805d5291ec16a91de5a64cb10c04d1c48c2c3bc@sha256:be586b7a9c187423cd004e6f79742778d30025b045bf695a56d571e8a48c4398
+          image: ghcr.io/unorouter/new-api:19e107351e61ed46c9d9a5cb6ac768c5e3810545@sha256:2aa011d84f8854231840a273499d5e3751ff4d3d16e2eb954a7bed30012c2184
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: { drop: [ALL] }
@@ -239,7 +239,7 @@ spec:
           # pinned by this repo's GHCR workflow (deploy job); ArgoCD rolls it out.
           # NEVER set this back to :latest -- a floating tag never changes the manifest, so
           # ArgoCD sees no diff and the deploy silently does not happen.
-          image: ghcr.io/unorouter/new-api:e805d5291ec16a91de5a64cb10c04d1c48c2c3bc@sha256:be586b7a9c187423cd004e6f79742778d30025b045bf695a56d571e8a48c4398
+          image: ghcr.io/unorouter/new-api:19e107351e61ed46c9d9a5cb6ac768c5e3810545@sha256:2aa011d84f8854231840a273499d5e3751ff4d3d16e2eb954a7bed30012c2184
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: { drop: [ALL] }
