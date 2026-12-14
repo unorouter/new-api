@@ -620,7 +620,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		retryBudget = common.FreeRetryTimes
 	}
 	// The picked model lost its last lane before routing, so free-auto moves on at once.
-	skipAttempts := c.GetBool(middleware.FreeAutoNoLaneKey)
+	skipAttempts := freeAuto && c.GetString(middleware.FreeAutoNoLaneKey) == relayInfo.OriginModelName
 	if skipAttempts {
 		c.Set(freeCapacityExhaustedKey, true)
 		newAPIError = freeAutoFullError(c)
@@ -776,6 +776,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			}
 		}
 
+		// Success returns from inside the loop, so nil here means the switched model was never tried.
+		if newAPIError == nil && freeAuto {
+			newAPIError = freeAutoFullError(c)
+			break
+		}
 		skipAttempts = false
 		if !freeAutoShouldWalk(c, newAPIError, attempts) {
 			break

@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"net/http"
@@ -24,7 +25,7 @@ import (
 const (
 	freeAutoClaimedMark = "free_auto_claimed"
 	freeAutoBaseKey     = "free_auto_base_groups"
-	// FreeAutoNoLaneKey marks a free-auto request whose model lost its last lane between the check and routing.
+	// FreeAutoNoLaneKey names the free-auto model that lost its last lane between the check and routing.
 	FreeAutoNoLaneKey = "free_auto_no_lane"
 	FreeAutoHeader    = "X-UnoRouter-Served-By"
 )
@@ -88,6 +89,7 @@ func FreeAutoResolve() gin.HandlerFunc {
 			}
 			c.Set(freeAutoClaimedMark, true)
 			MarkFreeAutoServed(c, candidate, skipped)
+			c.Writer = &servedByWriter{ResponseWriter: c.Writer, c: c}
 			c.Next()
 			return
 		}
@@ -192,7 +194,7 @@ func freeAutoWithoutLane(c *gin.Context, modelName string) bool {
 	if common.GetContextKeyString(c, constant.ContextKeyFreeAutoServed) == "" {
 		return false
 	}
-	c.Set(FreeAutoNoLaneKey, true)
+	c.Set(FreeAutoNoLaneKey, modelName)
 	common.SetContextKey(c, constant.ContextKeyRequestStartTime, time.Now())
 	c.Set("original_model", modelName)
 	c.Next()
@@ -237,8 +239,49 @@ func MarkFreeAutoServed(c *gin.Context, modelName string, skipped []string) {
 	common.SetContextKey(c, constant.ContextKeyFreeAutoServed, modelName)
 	common.SetContextKey(c, constant.ContextKeyFreeAutoSkipped, skipped)
 	common.SetContextKey(c, constant.ContextKeyOriginalModel, modelName)
-	// Keepalive padding may already have sent the headers.
-	if !c.Writer.Written() {
-		c.Header(FreeAutoHeader, modelName)
+}
+
+// servedByWriter names the model in the header only when its answer commits the headers, since a later switch could not correct them.
+type servedByWriter struct {
+	gin.ResponseWriter
+	c       *gin.Context
+	decided bool
+}
+
+func (w *servedByWriter) decide(first []byte) {
+	if w.decided {
+		return
 	}
+	w.decided = true
+	if w.ResponseWriter.Written() || w.ResponseWriter.Status() >= http.StatusBadRequest ||
+		string(first) == " " || bytes.HasPrefix(first, []byte(": PING")) {
+		return
+	}
+	if served := common.GetContextKeyString(w.c, constant.ContextKeyFreeAutoServed); served != "" {
+		w.ResponseWriter.Header().Set(FreeAutoHeader, served)
+	}
+}
+
+func (w *servedByWriter) Write(data []byte) (int, error) {
+	w.decide(data)
+	return w.ResponseWriter.Write(data)
+}
+
+func (w *servedByWriter) WriteString(s string) (int, error) {
+	w.decide([]byte(s))
+	return w.ResponseWriter.WriteString(s)
+}
+
+func (w *servedByWriter) WriteHeaderNow() {
+	w.decide(nil)
+	w.ResponseWriter.WriteHeaderNow()
+}
+
+func (w *servedByWriter) Flush() {
+	w.decide(nil)
+	w.ResponseWriter.Flush()
+}
+
+func (w *servedByWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }

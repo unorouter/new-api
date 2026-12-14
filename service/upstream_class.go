@@ -650,7 +650,7 @@ func FreeCapacitySuggestion(c *gin.Context, requested string) string {
 			break
 		}
 	}
-	if setting.FreeAutoEnabled() && c.Request != nil && c.Request.URL.Path == "/v1/chat/completions" {
+	if c.Request != nil && c.Request.URL.Path == "/v1/chat/completions" && slices.ContainsFunc(setting.FreeAutoModels(), allowed) {
 		parts = append(parts, i18n.Translate(i18n.LangEn, i18n.MsgFreeCapacityTryAuto, map[string]any{"Model": setting.FreeAutoModelName}))
 	}
 	// A free account is never told to pay.
