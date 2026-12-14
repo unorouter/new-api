@@ -1061,6 +1061,9 @@ func freeCapacityFailure(c *gin.Context, err *types.NewAPIError) bool {
 	if service.IsFreeCapacityFailure(err) {
 		return true
 	}
+	if err.GetErrorCode() == types.ErrorCodeDoRequestFailed && !service.IsCallerFault(err) {
+		return true
+	}
 	return c.GetBool(freeCapacityExhaustedKey) && !service.IsCallerFault(err)
 }
 

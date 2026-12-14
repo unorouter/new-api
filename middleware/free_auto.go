@@ -37,6 +37,7 @@ const (
 	FreeAutoFull
 	FreeAutoConsent
 	FreeAutoForbidden
+	FreeAutoGroupForbidden
 	FreeAutoUnserved
 )
 
@@ -108,6 +109,8 @@ func refuseFreeAuto(c *gin.Context, seen map[FreeAutoVerdict]bool, consent *Cons
 		c.Header("Retry-After", "60")
 	case seen[FreeAutoConsent] && consent != nil:
 		status, code, param, msg = http.StatusForbidden, consent.Code, consent.Param, consent.Message
+	case seen[FreeAutoGroupForbidden]:
+		status, code, msg = http.StatusForbidden, "", headerGroupForbiddenMessage
 	case seen[FreeAutoForbidden]:
 		status, code = http.StatusForbidden, ""
 		msg = i18n.T(c, i18n.MsgDistributorTokenModelForbidden, map[string]any{"Model": setting.FreeAutoModelName})
@@ -131,14 +134,14 @@ func CheckFreeAutoCandidate(c *gin.Context, modelName string) (FreeAutoVerdict, 
 	if common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled) {
 		limit, _ := common.GetContextKey(c, constant.ContextKeyTokenModelLimit)
 		allowed, _ := limit.(map[string]bool)
-		if !TokenModelLimitAllows(allowed, modelName) {
+		if !allowed[setting.FreeAutoModelName] && !TokenModelLimitAllows(allowed, modelName) {
 			return FreeAutoForbidden, nil
 		}
 	}
 	usingGroup, groupRefused := resolveRequestGroup(c, modelName)
 	if groupRefused != nil {
 		if groupRefused.status == http.StatusForbidden {
-			return FreeAutoForbidden, nil
+			return FreeAutoGroupForbidden, nil
 		}
 		return FreeAutoFull, nil
 	}

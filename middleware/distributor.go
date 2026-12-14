@@ -22,6 +22,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
@@ -296,6 +297,8 @@ func Distribute() func(c *gin.Context) {
 	}
 }
 
+const headerGroupForbiddenMessage = "No permission to access this group"
+
 type groupRefusal struct {
 	status  int
 	message string
@@ -388,7 +391,7 @@ func resolveRequestGroup(c *gin.Context, modelName string) (string, *groupRefusa
 		if headerGroup != usingGroup &&
 			headerGroup != "auto" &&
 			!service.GroupInUserUsableGroups(userGroup, headerGroup) {
-			return usingGroup, &groupRefusal{status: http.StatusForbidden, message: "No permission to access this group"}
+			return usingGroup, &groupRefusal{status: http.StatusForbidden, message: headerGroupForbiddenMessage}
 		}
 		usingGroup = headerGroup
 		common.SetContextKey(c, constant.ContextKeyUsingGroup, usingGroup)
@@ -1105,7 +1108,9 @@ func tokenModelAllowed(c *gin.Context, requestedModel string) bool {
 	if !ok {
 		tokenModelLimit = map[string]bool{}
 	}
-	if !TokenModelLimitAllows(tokenModelLimit, requestedModel) {
+	// free-auto on the key's list covers the model it was resolved to, never a direct request for that model.
+	freeAutoPick := tokenModelLimit[setting.FreeAutoModelName] && common.GetContextKeyString(c, constant.ContextKeyFreeAutoServed) == requestedModel
+	if !freeAutoPick && !TokenModelLimitAllows(tokenModelLimit, requestedModel) {
 		abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgDistributorTokenModelForbidden, map[string]any{"Model": requestedModel}))
 		return false
 	}
