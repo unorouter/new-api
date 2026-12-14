@@ -853,6 +853,7 @@ func GetSelf(c fuego.ContextNoBody) (*dto.Response[dto.UserSelfData], error) {
 	}
 
 	data := dto.UserSelfData{
+		FreeVerified:              service.FreeUserVerified(user.HasIdentity(), user.UsedQuota, user.Email),
 		Id:                        user.Id,
 		Username:                  user.Username,
 		DisplayName:               user.DisplayName,

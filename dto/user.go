@@ -128,6 +128,7 @@ type TransferAffQuotaRequest struct {
 // UserSelfData is the response data for GET /api/user/self.
 type UserSelfData struct {
 	Id                int     `json:"id"`
+	FreeVerified      bool    `json:"free_verified"`
 	Username          string  `json:"username"`
 	DisplayName       string  `json:"display_name"`
 	Role              int     `json:"role"`
