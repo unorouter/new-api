@@ -946,7 +946,8 @@ func TestPluginConverterLeavesErrorsToTheHost(t *testing.T) {
 	outcome := harness.post(t, "/v1/chat/completions", relayTestBody)
 
 	assert.Equal(t, http.StatusBadRequest, outcome.status, outcome.body)
-	assert.Contains(t, outcome.body, "bad prompt")
+	// Prod answers in its own words. The vendor text stays in the admin log.
+	assert.Contains(t, outcome.body, "Nothing is used up on your side")
 	assert.Zero(t, outcome.quota)
 }
 
@@ -1036,7 +1037,8 @@ export function convertStreamEvent() { throw new Error("a native response skips 
 	}
 	outcome := harness.post(t, "/v1/chat/completions", relayTestBody)
 	assert.Equal(t, http.StatusTooManyRequests, outcome.status, outcome.body)
-	assert.Contains(t, outcome.body, "vendor said slow down")
+	// Prod answers in its own words. The vendor text stays in the admin log.
+	assert.Contains(t, outcome.body, "Nothing is used up on your side")
 	assert.Zero(t, outcome.quota)
 }
 
@@ -1144,7 +1146,8 @@ func TestPluginConverterMapsVendorErrors(t *testing.T) {
 			outcome := harness.post(t, protocol.path, protocol.body)
 
 			assert.Equal(t, http.StatusTooManyRequests, outcome.status, outcome.body)
-			assert.Contains(t, outcome.body, "too many requests")
+			// Prod answers in its own words. The vendor text stays in the admin log.
+			assert.Contains(t, outcome.body, "Nothing is used up on your side")
 			assert.Contains(t, outcome.body, protocol.format, "the error comes in the client's protocol")
 			assert.Len(t, harness.upstream.captured(), 1)
 			assert.Zero(t, outcome.quota, "an error reply is refunded")
@@ -1159,7 +1162,8 @@ func TestPluginConverterMapsVendorErrors(t *testing.T) {
 		outcome := harness.post(t, "/v1/chat/completions", relayTestBody)
 
 		assert.Equal(t, http.StatusBadRequest, outcome.status, outcome.body)
-		assert.Contains(t, outcome.body, "prompt too long")
+		// Prod answers in its own words. The vendor text stays in the admin log.
+		assert.Contains(t, outcome.body, "Nothing is used up on your side")
 		assert.Contains(t, outcome.body, `"code":"1214"`)
 		assert.Zero(t, outcome.quota)
 	})
@@ -1206,7 +1210,8 @@ func TestPluginStreamErrors(t *testing.T) {
 
 		assert.Equal(t, http.StatusTooManyRequests, outcome.status, outcome.body)
 		assert.False(t, strings.HasPrefix(outcome.header.Get("Content-Type"), "text/event-stream"))
-		assert.Contains(t, outcome.body, "busy")
+		// Prod answers in its own words. The vendor text stays in the admin log.
+		assert.Contains(t, outcome.body, "Nothing is used up on your side")
 		assert.Zero(t, outcome.quota)
 	})
 
@@ -1575,7 +1580,7 @@ func TestPluginConverterEndpointsBillLikeAdvancedCustom(t *testing.T) {
 		"image generations": {path: "/v1/images/generations", body: `{"model":"` + relayTestModel + `","prompt":"a cat","n":2}`,
 			standard: `{"created":1730000000,"data":[{"url":"https://img.example/1.png"},{"url":"https://img.example/2.png"}]}`},
 		// Prod routes /v1/responses/compact to the -openai-compact model name and does not register /v1/tools/search.
-		"alpha search": {path: "/v1/alpha/search", body: `{"model":"` + relayTestModel + `","query":"weather"}`, standard: `{"results":[{"title":"Weather","url":"https://w.example"}]}`},
+		"alpha search":  {path: "/v1/alpha/search", body: `{"model":"` + relayTestModel + `","query":"weather"}`, standard: `{"results":[{"title":"Weather","url":"https://w.example"}]}`},
 		"speech stream": {path: "/v1/audio/speech", body: `{"model":"` + relayTestModel + `","input":"hello there","voice":"alloy","stream_format":"sse"}`, standard: speech, stream: true},
 	} {
 		t.Run(name, func(t *testing.T) {

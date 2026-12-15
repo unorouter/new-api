@@ -646,7 +646,7 @@ func UpdateChannelBalance(c fuego.ContextNoBody) (dto.ChannelBalanceResponse, er
 		return dto.ChannelBalanceResponse{Success: false, Message: err.Error()}, nil
 	}
 	if result.RawResponse != "" {
-		return dto.ChannelBalanceResponse{Success: true, Message: "", RawResponse: result.RawResponse}, nil
+		return dto.ChannelBalanceResponse{Success: true, Message: "", RawResponse: common.PublicErrorFieldsJSON(result.RawResponse)}, nil
 	}
 	return dto.ChannelBalanceResponse{Success: true, Message: "", Balance: result.Balance, BalanceDetail: result.Detail}, nil
 }

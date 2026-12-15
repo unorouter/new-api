@@ -21,8 +21,10 @@ func GetGroups(c fuego.ContextNoBody) (*dto.Response[[]string], error) {
 func GetUserGroups(c fuego.ContextNoBody) (*dto.Response[map[string]dto.UserGroupInfo], error) {
 	usableGroups := make(map[string]dto.UserGroupInfo)
 	userGroup := ""
-	userId := dto.UserID(c)
-	userGroup, _ = model.GetUserGroup(userId, false)
+	// /api/user/groups is public, so anonymous requests have no user id and use the public groups
+	if userId := dto.UserID(c); userId > 0 {
+		userGroup, _ = model.GetUserGroup(userId, false)
+	}
 	userUsableGroups := service.GetUserUsableGroups(userGroup)
 	// A failed lookup must not hide every group, so an error leaves them all
 	// marked online: the picker degrades to its previous behaviour.

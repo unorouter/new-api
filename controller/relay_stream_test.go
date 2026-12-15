@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -122,6 +123,35 @@ func TestRelayKeepAliveHonorsStreamSettings(t *testing.T) {
 			var response map[string]any
 			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
 			require.Equal(t, "error", response["type"])
+		})
+	}
+}
+
+func TestRelayStreamErrorAfterKeepAlive(t *testing.T) {
+	for _, format := range []types.RelayFormat{types.RelayFormatClaude, types.RelayFormatOpenAI} {
+		t.Run(string(format), func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/stream", nil)
+			helper.SetEventStreamHeaders(c)
+			require.NoError(t, helper.PingData(c))
+			common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, "https://provider.example")
+			common.SetContextKey(c, constant.ContextKeyUpstreamRequestOrigin, "https://provider.example")
+			apiError := types.NewErrorWithStatusCode(errors.New("upstream rejected input at https://provider.example/v1/messages"), types.ErrorCodeBadResponseStatusCode, http.StatusBadRequest)
+			helper.StreamErrorData(c, format, apiError)
+			require.Equal(t, http.StatusOK, recorder.Code)
+			require.Equal(t, "text/event-stream", recorder.Header().Get("Content-Type"))
+			require.Contains(t, recorder.Body.String(), "upstream rejected input")
+			require.NotContains(t, recorder.Body.String(), "provider.example")
+			status, ok := common.GetContextKeyType[*relaycommon.StreamStatus](c, constant.ContextKeyResponseStreamStatus)
+			require.True(t, ok)
+			require.True(t, status.ResponseFailed(), "stream errors must not consume the successful-request rate limit")
+			require.Equal(t, http.StatusBadRequest, status.OutcomeSnapshot().ErrorStatus)
+			if format == types.RelayFormatClaude {
+				require.Contains(t, recorder.Body.String(), "event: error\n")
+			} else {
+				require.Contains(t, recorder.Body.String(), "data: [DONE]")
+			}
 		})
 	}
 }

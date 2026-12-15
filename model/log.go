@@ -271,7 +271,7 @@ func formatUserLogs(logs []*Log, startIdx int) {
 		// upstream provider behind a model, which is ours and not the caller's
 		// to see. populateChannelNames is for the admin log view only.
 		logs[i].ChannelName = ""
-		logs[i].Other = formatLogOtherJSON(logs[i].Other, logOtherVisibilityUser)
+		logs[i].formatForViewer(logOtherVisibilityUser)
 	}
 	assignDisplayLogIds(logs, startIdx)
 }
@@ -280,7 +280,7 @@ func formatUserLogs(logs []*Log, startIdx int) {
 // admin_info. Root callers must not pass their results through this formatter.
 func FormatAdminLogs(logs []*Log) {
 	for i := range logs {
-		logs[i].Other = formatLogOtherJSON(logs[i].Other, logOtherVisibilityAdmin)
+		logs[i].formatForViewer(logOtherVisibilityAdmin)
 	}
 }
 
@@ -288,8 +288,15 @@ func FormatAdminLogs(logs []*Log) {
 // without removing root-only diagnostics.
 func FormatRootLogs(logs []*Log) {
 	for i := range logs {
-		logs[i].Other = formatLogOtherJSON(logs[i].Other, logOtherVisibilityRoot)
+		logs[i].formatForViewer(logOtherVisibilityRoot)
 	}
+}
+
+func (log *Log) formatForViewer(visibility logOtherVisibility) {
+	if log.Type == LogTypeError || log.Type == LogTypeRefund {
+		log.Content = common.PublicErrorText(log.Content)
+	}
+	log.Other = common.PublicErrorFieldsJSON(formatLogOtherJSON(log.Other, visibility))
 }
 
 func GetLogByTokenId(tokenId int) (logs []*Log, err error) {
@@ -835,7 +842,7 @@ func StreamAllLogs(ctx context.Context, filter LogFilter, role int, fn func(*Log
 			}
 			log.ChannelName = name
 		}
-		log.Other = formatLogOtherJSON(log.Other, visibility)
+		log.formatForViewer(visibility)
 		return fn(log)
 	})
 }
@@ -852,7 +859,7 @@ func StreamUserLogs(ctx context.Context, userId int, filter LogFilter, fn func(*
 		count++
 		log.Id = count
 		log.ChannelName = ""
-		log.Other = formatLogOtherJSON(log.Other, logOtherVisibilityUser)
+		log.formatForViewer(logOtherVisibilityUser)
 		return fn(log)
 	})
 }
@@ -875,7 +882,10 @@ func streamLogs(tx *gorm.DB, order string, fn func(*Log) error) error {
 			return err
 		}
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return reportDirectDatabaseError(tx, err)
+	}
+	return nil
 }
 
 type Stat struct {
@@ -885,11 +895,28 @@ type Stat struct {
 }
 
 func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string) (stat Stat, err error) {
+	return sumUsedQuota(0, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group)
+}
+
+// SumUserUsedQuota scopes personal statistics by user id, never by a username
+// the caller could share with a renamed or deleted account.
+func SumUserUsedQuota(userId int, startTimestamp, endTimestamp int64, modelName, tokenName string, channel int, group string) (Stat, error) {
+	if userId <= 0 {
+		return Stat{}, common.NewMessage("Invalid user ID")
+	}
+	return sumUsedQuota(userId, startTimestamp, endTimestamp, modelName, "", tokenName, channel, group)
+}
+
+func sumUsedQuota(userId int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string) (stat Stat, err error) {
 	tx := LOG_DB.Table("logs").Select("COALESCE(sum(quota), 0) quota")
 
 	// 为rpm和tpm创建单独的查询
 	rpmTpmQuery := LOG_DB.Table("logs").Select("count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm")
 
+	if userId > 0 {
+		tx = tx.Where("user_id = ?", userId)
+		rpmTpmQuery = rpmTpmQuery.Where("user_id = ?", userId)
+	}
 	if username != "" {
 		tx = tx.Where("username = ?", username)
 		rpmTpmQuery = rpmTpmQuery.Where("username = ?", username)

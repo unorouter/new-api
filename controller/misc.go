@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -13,11 +14,14 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/oauth"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/console_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
+	"github.com/gin-gonic/gin"
 	"github.com/go-fuego/fuego"
+	"golang.org/x/sync/semaphore"
 )
 
 func TestStatus(c fuego.ContextNoBody) (*dto.Response[dto.TestStatusData], error) {
@@ -210,61 +214,87 @@ func GetHomePageContent(c fuego.ContextNoBody) (*dto.Response[string], error) {
 	return dto.Ok(common.Interface2String(common.OptionMap["HomePageContent"]))
 }
 
+// Limit anonymous email work independently of the per-IP request limits.
+const maxAccountEmails = 32
+
+var accountEmailSlots = semaphore.NewWeighted(maxAccountEmails)
+
+// WaitForAccountEmails drains accepted work after HTTP shutdown, before the DB closes.
+func WaitForAccountEmails(ctx context.Context) error {
+	if err := accountEmailSlots.Acquire(ctx, maxAccountEmails); err != nil {
+		return err
+	}
+	accountEmailSlots.Release(maxAccountEmails)
+	return nil
+}
+
+// dispatchAccountEmail keeps both the account lookup and provider latency out
+// of the HTTP response, so the answer never reveals whether an address is
+// registered. Never pass a pooled Gin context or the original request to the worker.
+func dispatchAccountEmail(c *gin.Context, email string, deliver func(email, lang, requestID string)) (dto.MessageResponse, error) {
+	lang, requestID := i18n.StatedLang(c), c.GetString(common.RequestIdKey)
+	if !accountEmailSlots.TryAcquire(1) {
+		return dto.FailMsg("Please try again later.")
+	}
+	go func() {
+		defer accountEmailSlots.Release(1)
+		defer func() {
+			if recover() != nil {
+				common.SysError(common.LogText("Account email worker panicked (request %s)", requestID))
+			}
+		}()
+		deliver(email, lang, requestID)
+	}()
+	return dto.Msg("")
+}
+
 func SendEmailVerification(c fuego.ContextWithParams[dto.EmailParams]) (dto.MessageResponse, error) {
 	p, err := dto.ParseParams[dto.EmailParams](c)
 	if err != nil {
 		return dto.FailMsg("Invalid parameters")
 	}
-	if err := common.Validate.Var(p.Email, "required,email"); err != nil {
-		return dto.FailMsg("Invalid parameters")
-	}
-	parts := strings.Split(p.Email, "@")
-	if len(parts) != 2 {
-		return dto.FailMsg("Invalid email address")
-	}
-	localPart := parts[0]
-	domainPart := parts[1]
-	if common.EmailDomainRestrictionEnabled {
-		allowed := false
-		for _, domain := range common.EmailDomainWhitelist {
-			if domainPart == domain {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
-			return dto.FailMsg("The administrator has enabled the email domain name whitelist, and your email address is not allowed due to special symbols or it's not in the whitelist.")
-		}
-	}
-	if common.EmailAliasRestrictionEnabled {
-		containsSpecialSymbols := strings.Contains(localPart, "+") || strings.Contains(localPart, ".")
-		if containsSpecialSymbols {
-			return dto.FailMsg("Administrator has enabled email address alias restriction, your email address has been rejected due to containing special characters.")
-		}
-	}
-
-	if model.IsEmailAlreadyTaken(p.Email) {
-		return dto.FailMsg("Email address is already taken")
-	}
-	code := common.GenerateVerificationCode(6)
-	common.RegisterVerificationCodeWithKey(p.Email, code, common.EmailVerificationPurpose)
-	// The address may not belong to an account yet, so the mail follows the
-	// request language.
-	ginCtx := dto.GinCtx(c)
-	systemName := map[string]any{"SystemName": common.SystemName}
-	subject := i18n.T(ginCtx, i18n.MsgEmailVerificationSubject, systemName)
-	content := fmt.Sprintf("<p>%s</p>"+
-		"<p>%s</p>"+
-		"<p>%s</p>",
-		i18n.T(ginCtx, i18n.MsgEmailVerificationGreeting, systemName),
-		i18n.T(ginCtx, i18n.MsgEmailVerificationCode, map[string]any{"Code": code}),
-		i18n.T(ginCtx, i18n.MsgEmailVerificationValidity, map[string]any{"Minutes": common.VerificationValidMinutes}))
-	err = common.SendEmail(subject, p.Email, content)
+	requireEmail, err := passwordRegistrationPolicy()
 	if err != nil {
-		common.SysError("failed to send email verification: " + err.Error())
-		return dto.FailMsg("Failed to send email, please try again later")
+		return dto.FailMsg(err.Error())
 	}
-	return dto.Msg("")
+	if !requireEmail {
+		return dto.FailMsg("Email verification for registration is disabled")
+	}
+	email, err := service.ValidateAccountEmail(p.Email)
+	if err != nil {
+		return dto.FailMsg(err.Error())
+	}
+	return dispatchAccountEmail(dto.GinCtx(c), email, deliverRegistrationEmail)
+}
+
+func deliverRegistrationEmail(email, lang, requestID string) {
+	count, err := model.CountUsersByEmail(email)
+	if err != nil {
+		common.SysError(common.LogText("Registration email lookup failed (request %s)", requestID))
+		return
+	}
+	if count > 0 {
+		return
+	}
+	// Registration may have closed while the lookup was in flight.
+	if requireEmail, err := passwordRegistrationPolicy(); err != nil || !requireEmail {
+		return
+	}
+	common.OptionMapRWMutex.RLock()
+	systemName := map[string]any{"SystemName": common.SystemName}
+	common.OptionMapRWMutex.RUnlock()
+	code := common.GenerateVerificationCode(6)
+	subject := i18n.Translate(lang, i18n.MsgEmailVerificationSubject, systemName)
+	content := fmt.Sprintf("<p>%s</p><p>%s</p><p>%s</p>",
+		i18n.Translate(lang, i18n.MsgEmailVerificationGreeting, systemName),
+		i18n.Translate(lang, i18n.MsgEmailVerificationCode, map[string]any{"Code": code}),
+		i18n.Translate(lang, i18n.MsgEmailVerificationValidity, map[string]any{"Minutes": common.VerificationValidMinutes}))
+	common.RegisterVerificationCodeWithKey(email, code, common.EmailVerificationPurpose)
+	if err := common.SendEmail(subject, email, content); err != nil {
+		// A later delivery may already have replaced this code.
+		common.ConsumeCodeWithKey(email, code, common.EmailVerificationPurpose)
+		common.SysError(common.LogText("Registration email delivery failed (request %s, error %T)", requestID, err))
+	}
 }
 
 func SendPasswordResetEmail(c fuego.ContextWithParams[dto.EmailParams]) (dto.MessageResponse, error) {
@@ -272,52 +302,84 @@ func SendPasswordResetEmail(c fuego.ContextWithParams[dto.EmailParams]) (dto.Mes
 	if err != nil {
 		return dto.FailMsg("Invalid parameters")
 	}
-	if err := common.Validate.Var(p.Email, "required,email"); err != nil {
+	if !passwordLoginEnabled() {
+		return dto.FailMsg("Password login has been disabled by administrator")
+	}
+	email := model.NormalizeEmail(p.Email)
+	if err := common.Validate.Var(email, "required,email"); err != nil {
 		return dto.FailMsg("Invalid parameters")
 	}
-	// Never reveal whether the address is registered: send silently when it is,
-	// stay quiet otherwise, and only log genuine lookup failures.
-	if user, err := model.GetUniqueUserForPasswordReset(p.Email); err == nil {
-		code := common.GenerateVerificationCode(0)
-		common.RegisterVerificationCodeWithKey(p.Email, code, common.PasswordResetPurpose)
-		// The bundled UI serves the confirm page at /user/reset; a separate
-		// frontend owns its own route, so the path follows the base.
-		resetPath := "/user/reset"
-		if system_setting.FrontendAddress != "" {
-			resetPath = "/reset"
+	return dispatchAccountEmail(dto.GinCtx(c), email, deliverPasswordResetEmail)
+}
+
+func deliverPasswordResetEmail(email, lang, requestID string) {
+	user, err := model.GetUniqueUserForPasswordReset(email)
+	if err != nil {
+		if !errors.Is(err, model.ErrEmailNotFound) {
+			common.SysError(common.LogText("Password reset email lookup failed (request %s)", requestID))
 		}
-		link := fmt.Sprintf("%s%s?email=%s&token=%s", system_setting.UserLinkBase(), resetPath, url.QueryEscape(p.Email), url.QueryEscape(code))
-		lang := user.GetSetting().Language
-		if lang == "" {
-			lang = i18n.StatedLang(dto.GinCtx(c))
-		}
-		systemName := map[string]any{"SystemName": common.SystemName}
-		linkParams := map[string]any{"Link": link}
-		subject := i18n.Translate(lang, i18n.MsgEmailPasswordResetSubject, systemName)
-		content := fmt.Sprintf("<p>%s</p>"+
-			"<p>%s</p>"+
-			"<p>%s </p>"+
-			"<p>%s</p>",
-			i18n.Translate(lang, i18n.MsgEmailPasswordResetGreeting, systemName),
-			i18n.Translate(lang, i18n.MsgEmailPasswordResetLink, linkParams),
-			i18n.Translate(lang, i18n.MsgEmailPasswordResetLinkFallback, linkParams),
-			i18n.Translate(lang, i18n.MsgEmailPasswordResetValidity, map[string]any{"Minutes": common.VerificationValidMinutes}))
-		if err := common.SendEmail(subject, p.Email, content); err != nil {
-			common.SysError("failed to send password reset email: " + err.Error())
-			return dto.FailMsg("Failed to send email, please try again later")
-		}
-	} else if !errors.Is(err, model.ErrEmailNotFound) {
-		common.SysError("failed to send password reset email: " + err.Error())
+		return
 	}
-	return dto.Msg("")
+	// An account without an email is reached at the address it uses as its username.
+	mailbox := strings.TrimSpace(user.Email)
+	if mailbox == "" {
+		mailbox = strings.TrimSpace(user.Username)
+	}
+	storedEmail := model.NormalizeEmail(mailbox)
+	if storedEmail == "" || storedEmail != email {
+		return
+	}
+	if !passwordLoginEnabled() {
+		return
+	}
+	if preferred := user.GetSetting().Language; preferred != "" {
+		lang = preferred
+	}
+	common.OptionMapRWMutex.RLock()
+	systemName := map[string]any{"SystemName": common.SystemName}
+	common.OptionMapRWMutex.RUnlock()
+	code := common.GenerateVerificationCode(0)
+	// The bundled UI serves the confirm page at /user/reset; a separate
+	// frontend owns its own route, so the path follows the base.
+	resetPath := "/user/reset"
+	if system_setting.FrontendAddress != "" {
+		resetPath = "/reset"
+	}
+	link := fmt.Sprintf("%s%s?email=%s&token=%s", system_setting.UserLinkBase(), resetPath, url.QueryEscape(storedEmail), url.QueryEscape(code))
+	linkParams := map[string]any{"Link": link}
+	subject := i18n.Translate(lang, i18n.MsgEmailPasswordResetSubject, systemName)
+	content := fmt.Sprintf("<p>%s</p><p>%s</p><p>%s </p><p>%s</p>",
+		i18n.Translate(lang, i18n.MsgEmailPasswordResetGreeting, systemName),
+		i18n.Translate(lang, i18n.MsgEmailPasswordResetLink, linkParams),
+		i18n.Translate(lang, i18n.MsgEmailPasswordResetLinkFallback, linkParams),
+		i18n.Translate(lang, i18n.MsgEmailPasswordResetValidity, map[string]any{"Minutes": common.VerificationValidMinutes}))
+	// Keep the mailbox spelling on file for delivery, including legacy mixed-case local parts.
+	common.RegisterVerificationCodeWithKey(storedEmail, code, common.PasswordResetPurpose)
+	if err := common.SendEmail(subject, mailbox, content); err != nil {
+		common.ConsumeCodeWithKey(storedEmail, code, common.PasswordResetPurpose)
+		common.SysError(common.LogText("Password reset email delivery failed (request %s, error %T)", requestID, err))
+	}
+}
+
+func passwordLoginEnabled() bool {
+	common.OptionMapRWMutex.RLock()
+	defer common.OptionMapRWMutex.RUnlock()
+	return common.PasswordLoginEnabled
 }
 
 func ResetPassword(c fuego.ContextWithBody[dto.PasswordResetRequest]) (*dto.Response[string], error) {
+	if !passwordLoginEnabled() {
+		return dto.Fail[string]("Password login has been disabled by administrator")
+	}
 	req, err := c.Body()
-	if err != nil || req.Email == "" || req.Token == "" {
+	if err != nil {
 		return dto.Fail[string]("Invalid parameters")
 	}
-	if !common.VerifyCodeWithKey(req.Email, req.Token, common.PasswordResetPurpose) {
+	req.Email = model.NormalizeEmail(req.Email)
+	if req.Email == "" || req.Token == "" {
+		return dto.Fail[string]("Invalid parameters")
+	}
+	if !common.ConsumeCodeWithKey(req.Email, req.Token, common.PasswordResetPurpose) {
 		return dto.Fail[string]("Reset link is invalid or has expired")
 	}
 	password := common.GenerateVerificationCode(12)
@@ -326,6 +388,5 @@ func ResetPassword(c fuego.ContextWithBody[dto.PasswordResetRequest]) (*dto.Resp
 		common.SysError("failed to reset password for " + req.Email + ": " + err.Error())
 		return dto.Fail[string]("Failed to reset password, please try again later")
 	}
-	common.DeleteKey(req.Email, common.PasswordResetPurpose)
 	return dto.Ok(password)
 }

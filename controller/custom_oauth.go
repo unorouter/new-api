@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -103,29 +102,24 @@ func FetchCustomOAuthDiscovery(c fuego.ContextWithBody[dto.FetchCustomOAuthDisco
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
-		return dto.Fail[dto.FetchDiscoveryData]("Failed to create Discovery request: " + err.Error())
+		return dto.Fail[dto.FetchDiscoveryData]("Invalid Discovery URL. Only http and https are supported")
 	}
 	httpReq.Header.Set("Accept", "application/json")
 
 	client := &http.Client{Timeout: 20 * time.Second}
 	resp, err := client.Do(httpReq)
 	if err != nil {
-		return dto.Fail[dto.FetchDiscoveryData]("Failed to get Discovery configuration: " + err.Error())
+		return dto.Fail[dto.FetchDiscoveryData]("Unable to connect to OIDC server, please try again later")
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		message := strings.TrimSpace(string(body))
-		if message == "" {
-			message = resp.Status
-		}
-		return dto.Fail[dto.FetchDiscoveryData]("Failed to get Discovery configuration: " + message)
+		return dto.Fail[dto.FetchDiscoveryData]("Failed to fetch the Discovery configuration: " + strconv.Itoa(resp.StatusCode))
 	}
 
 	var discovery map[string]any
 	if err = common.DecodeJson(resp.Body, &discovery); err != nil {
-		return dto.Fail[dto.FetchDiscoveryData]("Failed to parse Discovery configuration: " + err.Error())
+		return dto.Fail[dto.FetchDiscoveryData]("Failed to parse the Discovery configuration: " + common.PublicError(err).Error())
 	}
 
 	return dto.Ok(dto.FetchDiscoveryData{

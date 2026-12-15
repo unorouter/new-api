@@ -480,14 +480,17 @@ func postConsumeQuotaWithResult(relayInfo *relaycommon.RelayInfo, quota int, pre
 
 	if sendEmail {
 		if (quota + preConsumedQuota) != 0 {
-			checkAndSendQuotaNotify(relayInfo, quota, preConsumedQuota)
+			checkAndSendQuotaNotify(relayInfo)
 		}
 	}
 
 	return result, nil
 }
 
-func checkAndSendQuotaNotify(relayInfo *relaycommon.RelayInfo, quota int, preConsumedQuota int) {
+func checkAndSendQuotaNotify(relayInfo *relaycommon.RelayInfo) {
+	if relayInfo == nil {
+		return
+	}
 	gopool.Go(func() {
 		userSetting := relayInfo.UserSetting
 		if !common.QuotaRemindEnabled || !userSetting.QuotaWarningEnabled {
@@ -497,29 +500,21 @@ func checkAndSendQuotaNotify(relayInfo *relaycommon.RelayInfo, quota int, preCon
 		if userSetting.QuotaWarningThreshold != 0 {
 			threshold = int(userSetting.QuotaWarningThreshold)
 		}
-
-		//noMoreQuota := userCache.Quota-(quota+preConsumedQuota) <= 0
-		quotaTooLow := false
-		consumeQuota := quota + preConsumedQuota
-		if relayInfo.UserQuota-consumeQuota < threshold {
-			quotaTooLow = true
+		// The settled balance, not this request's estimate, so concurrent requests that cross together still remind.
+		balance, err := model.GetSettledUserQuota(relayInfo.UserId)
+		if err != nil || balance >= threshold {
+			return
 		}
-		if quotaTooLow {
-			// One warning per low-balance episode: latch on first send, cleared
-			// only when the user's quota increases (see clearQuotaWarnedOnTopUp).
-			// Without this the notify limiter's short TTL let the same user get
-			// dozens of "quota running low" mails per hour on every request.
-			if !acquireQuotaWarnLatch(relayInfo.UserId) {
-				return
-			}
-
-			lang := userSetting.Language
-			prompt := i18n.Translate(lang, i18n.MsgNotifyQuotaLowTitle)
-			content, values := quotaNotifyContent(lang, userSetting.NotifyType, prompt, logger.FormatQuota(relayInfo.UserQuota))
-			err := NotifyUser(relayInfo.UserId, relayInfo.UserEmail, relayInfo.UserSetting, dto.NewNotify(dto.NotifyTypeQuotaExceed, prompt, content, values))
-			if err != nil {
-				common.SysError(common.LogText("failed to send quota notify to user %d: %s", relayInfo.UserId, err.Error()))
-			}
+		// One warning per low-balance episode: latch on first send, cleared
+		// only when the user's quota increases (see ClearQuotaWarnLatch).
+		if !acquireQuotaWarnLatch(relayInfo.UserId) {
+			return
+		}
+		lang := userSetting.Language
+		prompt := i18n.Translate(lang, i18n.MsgNotifyQuotaLowTitle)
+		content, values := quotaNotifyContent(lang, userSetting.NotifyType, prompt, logger.FormatQuota(balance))
+		if err := NotifyUser(relayInfo.UserId, relayInfo.UserEmail, userSetting, dto.NewNotify(dto.NotifyTypeQuotaExceed, prompt, content, values)); err != nil {
+			common.SysError(common.LogText("failed to send quota notify to user %d: %s", relayInfo.UserId, err.Error()))
 		}
 	})
 }

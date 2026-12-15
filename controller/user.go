@@ -52,10 +52,19 @@ func GetPasswordEncryptionKey(c *gin.Context) {
 	})
 }
 
+func requirePasswordLogin(c *gin.Context) bool {
+	common.OptionMapRWMutex.RLock()
+	enabled := common.PasswordLoginEnabled
+	common.OptionMapRWMutex.RUnlock()
+	if !enabled {
+		common.ApiErrorT(c, "Password login has been disabled by administrator")
+	}
+	return enabled
+}
+
 // Login uses *gin.Context because setupLogin writes session + JSON directly
 func Login(c *gin.Context) {
-	if !common.PasswordLoginEnabled {
-		common.ApiError(c, common.NewMessage("Password login has been disabled by administrator"))
+	if !requirePasswordLogin(c) {
 		return
 	}
 	var loginRequest dto.LoginRequest
@@ -514,34 +523,55 @@ func registerIpLimited(ip string) (bool, error) {
 	return count >= int64(limit), nil
 }
 
-func Register(c fuego.ContextWithBody[dto.RegisterRequest]) (dto.MessageResponse, error) {
-	ginCtx := dto.GinCtx(c)
+// Read the registration and email requirements together so a settings change
+// cannot make a single request skip verification and still bind an email.
+func passwordRegistrationPolicy() (requireEmail bool, err error) {
+	common.OptionMapRWMutex.RLock()
+	defer common.OptionMapRWMutex.RUnlock()
 	if !common.RegisterEnabled {
-		return dto.FailMsg("New user registration has been disabled by administrator")
+		return false, common.NewMessage("New user registration has been disabled by administrator")
 	}
 	if !common.PasswordRegisterEnabled {
-		return dto.FailMsg("Password registration has been disabled by administrator, please use third-party account verification")
+		return false, common.NewMessage("Password registration has been disabled by administrator, please use third-party account verification")
+	}
+	return common.EmailVerificationEnabled, nil
+}
+
+func Register(c fuego.ContextWithBody[dto.RegisterRequest]) (dto.MessageResponse, error) {
+	ginCtx := dto.GinCtx(c)
+	requireEmail, err := passwordRegistrationPolicy()
+	if err != nil {
+		return dto.FailMsg(err.Error())
 	}
 	req, err := c.Body()
 	if err != nil {
 		return dto.FailMsg("Invalid parameters")
 	}
 	req.Username = strings.TrimSpace(req.Username)
+	req.Email = model.NormalizeEmail(req.Email)
 	if req.Username == "" {
 		return dto.FailMsg("Invalid parameters")
 	}
 	if err := common.Validate.Struct(&req); err != nil {
 		return dto.FailMsg(common.NewMessage("Invalid input {{Error}}", map[string]any{"Error": err.Error()}).Error())
 	}
-	if common.EmailVerificationEnabled {
+	verifiedEmail := ""
+	if requireEmail {
 		if req.Email == "" || req.VerificationCode == "" {
 			return dto.FailMsg("Email verification is enabled, please enter email address and verification code")
 		}
 		if !common.VerifyCodeWithKey(req.Email, req.VerificationCode, common.EmailVerificationPurpose) {
 			return dto.FailMsg("Verification code is incorrect or has expired")
 		}
+		if err := model.EnsureEmailAvailable(req.Email, 0); err != nil {
+			if errors.Is(err, model.ErrEmailAlreadyTaken) {
+				return dto.FailMsg("Email address is already in use")
+			}
+			return dto.FailMsg("Database error, please contact the administrator")
+		}
+		verifiedEmail = req.Email
 	}
-	exist, err := model.CheckUserExistOrDeleted(req.Username, req.Email)
+	exist, err := model.CheckUserExistOrDeleted(req.Username, verifiedEmail)
 	if err != nil {
 		common.SysLog(fmt.Sprintf("CheckUserExistOrDeleted error: %v", err))
 		return dto.FailMsg("Database error, please contact the administrator")
@@ -557,12 +587,17 @@ func Register(c fuego.ContextWithBody[dto.RegisterRequest]) (dto.MessageResponse
 	if limited {
 		return dto.FailMsg("An account has already been registered from this IP address")
 	}
+	// Allow correcting a taken username, then claim the code atomically before insertion.
+	if requireEmail && !common.ConsumeCodeWithKey(verifiedEmail, req.VerificationCode, common.EmailVerificationPurpose) {
+		return dto.FailMsg("Verification code is incorrect or has expired")
+	}
 	affCode := req.AffCode
 	inviterId, _ := model.GetUserIdByAffCode(affCode)
 	cleanUser := model.User{
 		Username:    req.Username,
 		Password:    req.Password,
 		DisplayName: req.Username,
+		Email:       verifiedEmail,
 		InviterId:   inviterId,
 		Role:        common.RoleCommonUser,
 		RegisterIp:  registerIp,
@@ -570,13 +605,13 @@ func Register(c fuego.ContextWithBody[dto.RegisterRequest]) (dto.MessageResponse
 		// what the per-IP cap and the Discord reward check compare on from then on.
 		RegisterIpHash: common.RegisterIpHash(registerIp),
 	}
-	if common.EmailVerificationEnabled {
-		cleanUser.Email = req.Email
-	}
 	if req.CustomerType != "" {
 		cleanUser.SetCustomerType(req.CustomerType)
 	}
 	if err := cleanUser.Insert(inviterId); err != nil {
+		if errors.Is(err, model.ErrEmailAlreadyTaken) {
+			return dto.FailMsg("Email address is already in use")
+		}
 		return dto.FailMsg(err.Error())
 	}
 

@@ -1,8 +1,6 @@
 package controller
 
 import (
-	"fmt"
-	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -11,13 +9,13 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/go-fuego/fuego"
 	"github.com/stripe/stripe-go/v81"
 	"github.com/stripe/stripe-go/v81/checkout/session"
-	"github.com/thanhpk/randstr"
 )
 
 // Managed Payments requires API version 2025-03-31.basil or later; the v81 SDK
@@ -90,14 +88,12 @@ func SubscriptionRequestStripePay(c fuego.ContextWithBody[dto.SubscriptionStripe
 		}
 	}
 
-	reference := fmt.Sprintf("sub-stripe-ref-%d-%d-%s", user.Id, time.Now().UnixMilli(), randstr.String(4))
-	referenceId := "sub_ref_" + common.Sha1([]byte(reference))
-
-	payLink, err := genStripeSubscriptionLink(ginCtx, referenceId, user.StripeCustomer, user.Email, plan.StripePriceId)
+	checkout, err := genStripeSubscriptionLink(ginCtx, user.StripeCustomer, user.Email, plan.StripePriceId)
 	if err != nil {
-		log.Println("failed to get Stripe Checkout payment link", err)
+		logger.LogError(ginCtx.Request.Context(), common.LogText("Stripe failed to create subscription payment link user_id=%d plan_id=%d error=%q", userId, plan.Id, err.Error()))
 		return dto.Fail[dto.StripePayLinkData]("Failed to start payment")
 	}
+	referenceId := stripeTradeNo(checkout.ID)
 
 	order := &model.SubscriptionOrder{
 		UserId:          userId,
@@ -113,16 +109,15 @@ func SubscriptionRequestStripePay(c fuego.ContextWithBody[dto.SubscriptionStripe
 		return dto.Fail[dto.StripePayLinkData]("Failed to create order")
 	}
 
-	return dto.Ok(dto.StripePayLinkData{PayLink: payLink})
+	return dto.Ok(dto.StripePayLinkData{PayLink: checkout.URL})
 }
 
-func genStripeSubscriptionLink(c *gin.Context, referenceId string, customerId string, email string, priceId string) (string, error) {
+func genStripeSubscriptionLink(c *gin.Context, customerId string, email string, priceId string) (*stripe.CheckoutSession, error) {
 	stripe.Key = setting.StripeApiSecret
 
 	params := &stripe.CheckoutSessionParams{
-		ClientReferenceID: stripe.String(referenceId),
-		SuccessURL:        stripe.String(paymentReturnPath(c, "/wallet")),
-		CancelURL:         stripe.String(paymentReturnPath(c, "/wallet")),
+		SuccessURL: stripe.String(paymentReturnPath(c, "/wallet")),
+		CancelURL:  stripe.String(paymentReturnPath(c, "/wallet")),
 		LineItems: []*stripe.CheckoutSessionLineItemParams{
 			{
 				Price:    stripe.String(priceId),
@@ -144,9 +139,5 @@ func genStripeSubscriptionLink(c *gin.Context, referenceId string, customerId st
 
 	applyStripeManagedPayments(params)
 
-	result, err := session.New(params)
-	if err != nil {
-		return "", err
-	}
-	return result.URL, nil
+	return session.New(params)
 }

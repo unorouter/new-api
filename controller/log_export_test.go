@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -108,12 +109,16 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 			}
 			useLogExportDatabases(t, mainDB, db, mainType, tc.typ)
 			require.NoError(t, mainDB.AutoMigrate(&model.Channel{}))
-			if tc.kind == "clickhouse" {
-				t.Setenv("LOG_SQL_DSN", isolatedDSN)
-				require.NoError(t, model.InitLogDB())
-			} else {
-				require.NoError(t, db.AutoMigrate(&model.Log{}))
+			if tc.kind == "sqlite" {
+				previousPath := common.SQLitePath
+				t.Cleanup(func() { common.SQLitePath = previousPath })
+				common.SQLitePath, isolatedDSN = isolatedDSN, "local"
 			}
+			t.Setenv("LOG_SQL_DSN", isolatedDSN)
+			require.NoError(t, model.InitLogDB())
+			pool, err := model.LOG_DB.DB()
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = pool.Close() })
 			versionSQL := "SELECT version()"
 			if tc.kind == "sqlite" {
 				versionSQL = "SELECT sqlite_version()"
@@ -146,8 +151,51 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, "primary", all[2]["channel_name"])
 			assert.Contains(t, all[2]["other"], "admin_info")
 			assert.Equal(t, true, all[3]["success"])
+
+			t.Run("usage statistics", verifyLogStatsUserScope)
+
 		})
 	}
+}
+
+func verifyLogStatsUserScope(t *testing.T) {
+	const username = "usage%"
+	now := time.Now().Unix()
+	logs := []model.Log{
+		{UserId: 41, Username: "before-rename", Type: model.LogTypeConsume, CreatedAt: now - 300, Quota: 11},
+		{UserId: 41, Username: username, Type: model.LogTypeConsume, CreatedAt: now, Quota: 2, PromptTokens: 3, CompletionTokens: 4},
+		{UserId: 42, Username: "usage-team", Type: model.LogTypeConsume, CreatedAt: now - 300, Quota: 23},
+		{UserId: 42, Username: "usage-team", Type: model.LogTypeConsume, CreatedAt: now, Quota: 5, PromptTokens: 8, CompletionTokens: 2},
+	}
+	require.NoError(t, model.LOG_DB.Create(&logs).Error)
+
+	selfStat := func(c *gin.Context) {
+		c.Set("username", username)
+		fuegoWithParams(GetLogsSelfStat)(c)
+	}
+	historical := fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", now-600, now-120)
+	own := callLogHandler(t, selfStat, 41, common.RoleCommonUser, historical)[0]
+	require.Equal(t, true, own["success"])
+	assert.Equal(t, map[string]any{"quota": 11.0, "rpm": 1.0, "tpm": 7.0}, own["data"])
+
+	missingID := callLogHandler(t, selfStat, 0, common.RoleCommonUser, "")[0]
+	assert.Equal(t, false, missingID["success"])
+
+	admin := callLogHandler(t, fuegoWithParams(GetLogsStat), 3, common.RoleAdminUser, "username=usage%25")[0]
+	require.Equal(t, true, admin["success"])
+	// Prod matches an administrator's username filter exactly, without wildcards.
+	assert.Equal(t, map[string]any{"quota": 2.0, "rpm": 1.0, "tpm": 7.0}, admin["data"])
+}
+
+// Return the same transport error a driver reports during an outage, including
+// for the raw Rows path used by Scan. The other pool operations stay available.
+type unavailableQueryPool struct {
+	gorm.ConnPool
+	cause error
+}
+
+func (p unavailableQueryPool) QueryContext(context.Context, string, ...any) (*sql.Rows, error) {
+	return nil, p.cause
 }
 
 func TestLogExportRules(t *testing.T) {

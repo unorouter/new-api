@@ -78,15 +78,15 @@ func SetApiRouter(router *gin.Engine, engine *fuego.Engine) {
 		dto.GetP(publicStats, "/model_status/page_compact", controller.GetModelStatusPageCompact)
 		dto.GetP(publicLogLookup, "/log/by-request", controller.GetLogByRequest)
 
-		publicEmailVerify := dto.NewRouter(engine, apiRouter.Group("", middleware.EmailVerificationRateLimit(), middleware.TurnstileCheck()), "Auth", secPublic())
+		publicEmailVerify := dto.NewRouter(engine, apiRouter.Group("", middleware.DisableCache(), middleware.EmailVerificationRateLimit(), middleware.TurnstileCheck()), "Auth", secPublic())
 		dto.GetP(publicEmailVerify, "/verification", controller.SendEmailVerification, dto.TurnstileQuery())
 
-		publicResetPwd := dto.NewRouter(engine, apiRouter.Group("", middleware.CriticalRateLimit(), middleware.TurnstileCheck()), "Auth", secPublic())
+		publicResetPwd := dto.NewRouter(engine, apiRouter.Group("", middleware.DisableCache(), middleware.CriticalRateLimit(), middleware.EmailVerificationRateLimit(), middleware.TurnstileCheck()), "Auth", secPublic())
 		dto.GetP(publicResetPwd, "/reset_password", controller.SendPasswordResetEmail, dto.TurnstileQuery())
 		publicContact := dto.NewRouter(engine, apiRouter.Group("", middleware.CriticalRateLimit(), middleware.TurnstileCheck()), "Contact", secPublic())
 		dto.PostB(publicContact, "/contact", controller.SendContactMessage, dto.TurnstileQuery())
 
-		publicCritical := dto.NewRouter(engine, apiRouter.Group("", middleware.CriticalRateLimit()), "Auth", secPublic())
+		publicCritical := dto.NewRouter(engine, apiRouter.Group("", middleware.DisableCache(), middleware.CriticalRateLimit()), "Auth", secPublic())
 		dto.PostB(publicCritical, "/user/reset", controller.ResetPassword)
 
 		// OAuth routes (stay as *gin.Context -- sessions/redirects)

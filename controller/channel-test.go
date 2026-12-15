@@ -81,15 +81,16 @@ var providerTestEndpoints = []constant.EndpointType{
 }
 
 // providerTestEndpoint returns the endpoint a task plugin channel test uses
-// for model instead of requestPath, which meta's relay routes do not serve.
-// ok is false when they serve requestPath or none of the test endpoints.
-func providerTestEndpoint(meta jsplugin.Meta, requestPath, model string) (endpoint constant.EndpointType, ok bool) {
-	if _, served := meta.RelayRoute(requestPath, model); served {
+// for model instead of requestPath, which meta's relay routes that are on for
+// the channel (toggles are its plugin_routes) do not serve. ok is false when
+// they serve requestPath or none of the test endpoints.
+func providerTestEndpoint(meta jsplugin.Meta, toggles map[string]bool, requestPath, model string) (endpoint constant.EndpointType, ok bool) {
+	if _, served := meta.ChannelRelayRoute(toggles, requestPath, model); served {
 		return "", false
 	}
 	for _, endpoint := range providerTestEndpoints {
 		info, _ := common.GetDefaultEndpointInfo(endpoint)
-		if _, served := meta.RelayRoute(strings.ReplaceAll(info.Path, "{model}", model), model); served {
+		if _, served := meta.ChannelRelayRoute(toggles, strings.ReplaceAll(info.Path, "{model}", model), model); served {
 			return endpoint, true
 		}
 	}
@@ -321,7 +322,7 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 	// A task plugin channel tests on an endpoint its relay routes serve for the
 	// model: the default one when they serve it, else the first they serve.
 	if providerChannel && endpointType == "" {
-		if endpoint, ok := providerTestEndpoint(plugin.Meta, requestPath, testModel); ok {
+		if endpoint, ok := providerTestEndpoint(plugin.Meta, channel.GetOtherSettings().PluginRoutes, requestPath, testModel); ok {
 			endpointType = string(endpoint)
 			endpointInfo, _ := common.GetDefaultEndpointInfo(endpoint)
 			requestPath = strings.ReplaceAll(endpointInfo.Path, "{model}", testModel)
@@ -1204,7 +1205,7 @@ func TestChannel(c fuego.ContextWithParams[dto.TestChannelParams]) (dto.TestChan
 	}
 	result := testChannel(requestCtx, channel, testUserID, testModel, endpointType, isStream)
 	if result.localErr != nil {
-		resp := dto.TestChannelResponse{Success: false, Message: result.localErr.Error(), Time: 0.0}
+		resp := dto.TestChannelResponse{Success: false, Message: common.PublicError(result.localErr).Error(), Time: 0.0}
 		if result.newAPIError != nil {
 			resp.ErrorCode = result.newAPIError.GetErrorCode()
 		}
@@ -1214,7 +1215,7 @@ func TestChannel(c fuego.ContextWithParams[dto.TestChannelParams]) (dto.TestChan
 	milliseconds := tok.Sub(tik).Milliseconds()
 	consumedTime := float64(milliseconds) / 1000.0
 	if result.newAPIError != nil {
-		return dto.TestChannelResponse{Success: false, Message: result.newAPIError.Error(), Time: consumedTime, ErrorCode: result.newAPIError.GetErrorCode()}, nil
+		return dto.TestChannelResponse{Success: false, Message: common.PublicError(result.newAPIError).Error(), Time: consumedTime, ErrorCode: result.newAPIError.GetErrorCode()}, nil
 	}
 	go channel.UpdateResponseTime(milliseconds)
 	// An operator testing a channel expects a passing test to bring it back. Only

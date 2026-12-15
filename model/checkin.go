@@ -126,6 +126,7 @@ func userCheckinWithTransaction(checkin *Checkin, userId int, quotaAwarded int) 
 	// 事务成功后，异步更新缓存
 	go func() {
 		_ = cacheIncrUserQuota(userId, int64(quotaAwarded))
+		rearmWalletQuotaReminderIfRecovered(userId)
 	}()
 
 	return checkin, nil
@@ -146,6 +147,8 @@ func userCheckinWithoutTransaction(checkin *Checkin, userId int, quotaAwarded in
 		DB.Delete(checkin)
 		return nil, errors.New("Check-in failed: error updating quota")
 	}
+	rearmWalletQuotaReminderIfRecovered(userId)
+
 	return checkin, nil
 }
 

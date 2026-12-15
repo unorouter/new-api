@@ -3,6 +3,7 @@ package controller
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -371,6 +372,19 @@ func checkCreditedQuota(userId int, quota decimal.Decimal) error {
 	return model.ValidateTopUpQuotaCapacity(userId, creditedQuota)
 }
 
+// paymentError answers payment endpoints in their {"message": "error",
+// "data": text} shape. When err is or wraps a *common.Message, the response
+// also carries message_key and message_params for the web console.
+func paymentError(c *gin.Context, err error) {
+	err = common.PublicError(err)
+	body := gin.H{"message": "error", "data": err.Error()}
+	var message *common.Message
+	if errors.As(err, &message) {
+		maps.Copy(body, message.Fields())
+	}
+	c.JSON(http.StatusOK, body)
+}
+
 // checkTopUpQuota rejects an order whose credited quota is unrepresentable or
 // would push the wallet past the ceiling, before the buyer is sent to the
 // gateway. Settlement repeats the check atomically.
@@ -384,7 +398,7 @@ func checkTopUpQuota(userId int, amount int64) error {
 
 func rejectInvalidTopUpQuota(c *gin.Context, userId int, amount int64) bool {
 	if err := checkTopUpQuota(userId, amount); err != nil {
-		c.JSON(http.StatusOK, gin.H{"message": "error", "data": err.Error()})
+		paymentError(c, err)
 		return true
 	}
 	return false

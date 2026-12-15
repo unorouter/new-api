@@ -293,10 +293,11 @@ func GetAllMidjourney(c fuego.ContextWithParams[dto.GetAllMidjourneyParams]) (*d
 	items := model.GetAllTasks(pageInfo.GetStartIdx(), pageInfo.GetPageSize(), queryParams)
 	total := model.CountAllTasks(queryParams)
 
-	if setting.MjForwardUrlEnabled {
-		for i, midjourney := range items {
+	for _, midjourney := range items {
+		midjourney.FailReason = common.PublicErrorText(midjourney.FailReason)
+		midjourney.Description = common.PublicErrorText(midjourney.Description)
+		if setting.MjForwardUrlEnabled {
 			midjourney.ImageUrl = system_setting.ServerAddress + "/mj/image/" + midjourney.MjId
-			items[i] = midjourney
 		}
 	}
 	return dto.OkPage(pageInfo, items, int(total))
@@ -317,10 +318,11 @@ func GetUserMidjourney(c fuego.ContextWithParams[dto.GetUserMidjourneyParams]) (
 	items := model.GetAllUserTask(userId, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), queryParams)
 	total := model.CountAllUserTask(userId, queryParams)
 
-	if setting.MjForwardUrlEnabled {
-		for i, midjourney := range items {
+	for _, midjourney := range items {
+		midjourney.FailReason = common.PublicErrorText(midjourney.FailReason)
+		midjourney.Description = common.PublicErrorText(midjourney.Description)
+		if setting.MjForwardUrlEnabled {
 			midjourney.ImageUrl = system_setting.ServerAddress + "/mj/image/" + midjourney.MjId
-			items[i] = midjourney
 		}
 	}
 	return dto.OkPage(pageInfo, items, int(total))

@@ -114,12 +114,15 @@ func fetchCodexChannelWhamData(c fuego.ContextNoBody, fetch codexWhamFetchFunc, 
 		}
 	}
 
+	ok := statusCode >= 200 && statusCode < 300
+	if !ok {
+		body = []byte(common.PublicErrorFieldsJSON(string(body)))
+	}
 	var payload any
 	if common.Unmarshal(body, &payload) != nil {
 		payload = string(body)
 	}
 
-	ok := statusCode >= 200 && statusCode < 300
 	msg := ""
 	if !ok {
 		msg = fmt.Sprintf("upstream status: %d", statusCode)

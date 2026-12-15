@@ -277,7 +277,6 @@ func GetLogsStat(c fuego.ContextWithParams[dto.LogStatParams]) (*dto.Response[dt
 }
 
 func GetLogsSelfStat(c fuego.ContextWithParams[dto.LogSelfStatParams]) (*dto.Response[dto.LogStatData], error) {
-	username := dto.GinCtx(c).GetString("username")
 	p, _ := dto.ParseParams[dto.LogSelfStatParams](c)
 	if logSpanTooWide(p.StartTimestamp, p.EndTimestamp) {
 		return dto.Fail[dto.LogStatData]("Time span cannot exceed 10 years")
@@ -289,7 +288,7 @@ func GetLogsSelfStat(c fuego.ContextWithParams[dto.LogSelfStatParams]) (*dto.Res
 			return dto.Fail[dto.LogStatData](err.Error())
 		}
 	}
-	quotaNum, err := model.SumUsedQuota(p.Type, startTimestamp, p.EndTimestamp, p.ModelName, username, p.TokenName, p.Channel, p.Group)
+	quotaNum, err := model.SumUserUsedQuota(dto.UserID(c), startTimestamp, p.EndTimestamp, p.ModelName, p.TokenName, p.Channel, p.Group)
 	if err != nil {
 		return dto.Fail[dto.LogStatData](err.Error())
 	}

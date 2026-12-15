@@ -352,8 +352,8 @@ func FetchUpstreamRatios(c fuego.ContextWithBody[dto.FetchUpstreamRatiosRequest]
 				time.Sleep(time.Duration(200*(1<<attempt)) * time.Millisecond)
 			}
 			if lastErr != nil {
-				logger.LogWarn(reqCtx, "http error on "+chItem.Name+": "+lastErr.Error())
-				ch <- upstreamResult{Name: uniqueName, Err: lastErr.Error()}
+				logger.LogWarn(reqCtx, common.LogText("http error on %s: %s", chItem.Name, lastErr.Error()))
+				ch <- upstreamResult{Name: uniqueName, Err: common.PublicError(lastErr).Error()}
 				return
 			}
 			defer resp.Body.Close()
@@ -575,7 +575,7 @@ func FetchUpstreamRatios(c fuego.ContextWithBody[dto.FetchUpstreamRatiosRequest]
 			testResults = append(testResults, relaydto.TestResult{
 				Name:   r.Name,
 				Status: "error",
-				Error:  r.Err,
+				Error:  common.PublicErrorText(r.Err),
 			})
 		} else {
 			testResults = append(testResults, relaydto.TestResult{

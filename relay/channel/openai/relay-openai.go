@@ -389,7 +389,7 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 				sr.Error(err)
 			}
 		}
-	}); streamErr != nil {
+	}, helper.WithFirstResponsePredicate(hasOpenAIStreamOutput)); streamErr != nil {
 		return nil, streamErr
 	}
 

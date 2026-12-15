@@ -632,7 +632,8 @@ export function convertStreamEvent(ctx, input) {
 		outcome := newVendor(t, eventStreamFrame("exception", "throttlingException", `{"message":"slow down"}`))
 
 		assert.Equal(t, http.StatusTooManyRequests, outcome.status, outcome.body)
-		assert.Contains(t, outcome.body, "slow down")
+		// Prod answers in its own words. The vendor text stays in the admin log.
+		assert.Contains(t, outcome.body, "Nothing is used up on your side")
 		assert.Zero(t, outcome.quota)
 	})
 
