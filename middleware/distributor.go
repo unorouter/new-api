@@ -243,6 +243,10 @@ func Distribute() func(c *gin.Context) {
 							abortWithOpenAiMessage(c, http.StatusServiceUnavailable, fmt.Sprintf("This API key is pinned to a billing group that currently has no available provider for %q - the model itself is online and served by other groups. This is a problem with the key, not the model: open your token settings and set its group to \"auto\" (or delete the pin), then retry.", modelRequest.Model), types.ErrorCodeGetChannelFailed)
 							return
 						}
+						if blocked := service.RequestBlockedGroups(c); len(blocked) > 0 && model.ModelHasAnyChannel(modelRequest.Model) {
+							abortWithOpenAiMessage(c, http.StatusServiceUnavailable, fmt.Sprintf("No provider for %q is available right now outside the groups this API key blocks for it (%s). Unblock a group in your key settings, or try again in a little while.", modelRequest.Model, strings.Join(blocked, ", ")), types.ErrorCodeGetChannelFailed)
+							return
+						}
 						// A name that differs from a served model only in separators
 						// ("claude-opus-4-6" for "claude-opus-4.6") is a typo we can fix
 						// rather than reject: resolve it and select again. Only an
@@ -309,6 +313,7 @@ type groupRefusal struct {
 // resolveRequestGroup applies the key's per model group pin and the X-Group header for modelName.
 func resolveRequestGroup(c *gin.Context, modelName string) (string, *groupRefusal) {
 	usingGroup := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
+	var blocked []string
 	// Per-model group override from the token's mapping: resolves to a
 	// comma-separated scoped-auto group the channel-select engine already
 	// handles. Unmapped models keep the base (usually auto) behavior; an
@@ -364,6 +369,7 @@ func resolveRequestGroup(c *gin.Context, modelName string) (string, *groupRefusa
 		if mappedGroup == "" && servedName != "" {
 			mappedGroup, mappedOrdered = service.ResolveTokenPinForModel(mapping, accountGroup, servedName, "", candidatesFor(servedName))
 		}
+		blocked = service.TokenBlockedGroupsForModel(mapping, modelName, matchName, publicName, servedName)
 		if mappedGroup != "" {
 			usingGroup = mappedGroup
 			common.SetContextKey(c, constant.ContextKeyUsingGroup, mappedGroup)
@@ -406,6 +412,12 @@ func resolveRequestGroup(c *gin.Context, modelName string) (string, *groupRefusa
 		common.SetContextKey(c, constant.ContextKeyTokenGroup, usingGroup)
 		common.SetContextKey(c, constant.ContextKeyTokenGroupMappingApplied, true)
 		common.SetContextKey(c, constant.ContextKeyTokenGroupOrdered, false)
+	}
+	// Set on every call, free-auto resolves several models on one request.
+	common.SetContextKey(c, constant.ContextKeyTokenBlockedGroups, blocked)
+	if !service.IsCompositeTokenGroup(usingGroup) && slices.Contains(blocked, usingGroup) {
+		return usingGroup, &groupRefusal{status: http.StatusForbidden,
+			message: fmt.Sprintf("This API key blocks the group \"%s\" for \"%s\". Unblock it in your key settings or route the request to another group.", usingGroup, modelName)}
 	}
 	return usingGroup, nil
 }

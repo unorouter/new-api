@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -281,6 +282,9 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam, skipIDs ...map[int]bool) 
 			return nil, param.TokenGroup, err
 		}
 		if channel != nil && LaneExceedsTokenPriceCap(param.Ctx, param.TokenGroup, param.ModelName) {
+			channel = nil
+		}
+		if channel != nil && slices.Contains(RequestBlockedGroups(param.Ctx), param.TokenGroup) {
 			channel = nil
 		}
 	}

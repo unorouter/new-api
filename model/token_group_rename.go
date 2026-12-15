@@ -62,11 +62,13 @@ func renameInPins(raw, from, to string) (string, bool) {
 	}
 	moved := false
 	for name, entry := range pins {
-		groups, ok := renameGroup(entry.Groups, from, to)
-		if !ok {
+		groups, pinMoved := renameGroup(entry.Groups, from, to)
+		exclude, blockMoved := renameGroup(entry.Exclude, from, to)
+		if !pinMoved && !blockMoved {
 			continue
 		}
 		entry.Groups = groups
+		entry.Exclude = exclude
 		pins[name] = entry
 		moved = true
 	}

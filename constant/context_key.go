@@ -33,6 +33,7 @@ const (
 	ContextKeyTokenGroupMapping        ContextKey = "token_group_mapping"
 	ContextKeyTokenGroupMappingApplied ContextKey = "token_group_mapping_applied"
 	ContextKeyTokenGroupOrdered        ContextKey = "token_group_ordered"
+	ContextKeyTokenBlockedGroups       ContextKey = "token_blocked_groups"
 	ContextKeyTokenAutoGroups          ContextKey = "token_auto_groups"
 
 	/* channel related keys */

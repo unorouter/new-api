@@ -75,9 +75,10 @@ func migrateTokenGroupMappingShape(db *gorm.DB) error {
 // because model must not import service, and the migration only needs the
 // wire shape rather than the resolution behavior.
 type tokenPinEntryShape struct {
-	Groups []string `json:"groups"`
-	Min    *float64 `json:"min,omitempty"`
-	Max    *float64 `json:"max,omitempty"`
-	Auto   bool     `json:"auto,omitempty"`
-	Order  string   `json:"order,omitempty"`
+	Groups  []string `json:"groups"`
+	Min     *float64 `json:"min,omitempty"`
+	Max     *float64 `json:"max,omitempty"`
+	Auto    bool     `json:"auto,omitempty"`
+	Order   string   `json:"order,omitempty"`
+	Exclude []string `json:"exclude,omitempty"`
 }

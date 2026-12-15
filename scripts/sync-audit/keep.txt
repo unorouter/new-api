@@ -207,3 +207,9 @@ service/upstream_class.go :: func unreadUpstreamMessage
 service/channel.go :: func RecordDeadLaneFailure
 service/channel.go :: func NoSuccessWithin
 controller/relay.go :: service.CountsTowardDeadLane(err)
+# Per-model group blocks on a key (token group_mapping "exclude"), never routed pinned or auto
+service/group.go :: Exclude []string `json:"exclude,omitempty"`
+service/group.go :: func withoutBlockedGroups
+middleware/distributor.go :: constant.ContextKeyTokenBlockedGroups, blocked
+service/channel_select.go :: slices.Contains(RequestBlockedGroups(param.Ctx), param.TokenGroup)
+controller/token.go :: previous[m].Exclude

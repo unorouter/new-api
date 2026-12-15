@@ -2,6 +2,7 @@ package service
 
 import (
 	"math/rand"
+	"slices"
 	"sort"
 	"strings"
 
@@ -167,7 +168,7 @@ func GetRequestAutoGroups(c *gin.Context, userGroup string) []string {
 	}
 	value, ok := common.GetContextKey(c, constant.ContextKeyTokenAutoGroups)
 	if !ok {
-		return shuffleFreeAutoGroups(c, userGroup, GetUserAutoGroup(userGroup))
+		return withoutBlockedGroups(c, shuffleFreeAutoGroups(c, userGroup, GetUserAutoGroup(userGroup)))
 	}
 	groups, ok := value.([]string)
 	if !ok {
@@ -175,7 +176,47 @@ func GetRequestAutoGroups(c *gin.Context, userGroup string) []string {
 	}
 	// Shuffle before the per-token cap, or the cap would keep the same head of the
 	// fixed list every time and the shuffle would only reorder those few.
-	return FilterUserTokenAutoGroups(userGroup, shuffleFreeAutoGroups(c, userGroup, groups))
+	return withoutBlockedGroups(c, FilterUserTokenAutoGroups(userGroup, shuffleFreeAutoGroups(c, userGroup, groups)))
+}
+
+// TokenBlockedGroupsForModel returns the groups the key blocks for the first of
+// names that has an entry, the same name order the pin lookup follows.
+func TokenBlockedGroupsForModel(mapping map[string]TokenPinEntry, names ...string) []string {
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
+		entry, ok := mapping[name]
+		if !ok {
+			continue
+		}
+		blocked := make([]string, 0, len(entry.Exclude))
+		for _, g := range entry.Exclude {
+			if g = strings.TrimSpace(g); g != "" {
+				blocked = append(blocked, g)
+			}
+		}
+		return blocked
+	}
+	return nil
+}
+
+// RequestBlockedGroups is what the distributor resolved for the request's model.
+func RequestBlockedGroups(c *gin.Context) []string {
+	if c == nil {
+		return nil
+	}
+	blocked, _ := common.GetContextKeyType[[]string](c, constant.ContextKeyTokenBlockedGroups)
+	return blocked
+}
+
+// withoutBlockedGroups filters a copy, the input may be the caller's cached list.
+func withoutBlockedGroups(c *gin.Context, groups []string) []string {
+	blocked := RequestBlockedGroups(c)
+	if len(blocked) == 0 {
+		return groups
+	}
+	return slices.DeleteFunc(slices.Clone(groups), func(g string) bool { return slices.Contains(blocked, g) })
 }
 
 func GetGroupsEnabledModels(groups []string) []string {
@@ -223,6 +264,8 @@ type TokenPinEntry struct {
 	Auto   bool     `json:"auto,omitempty"`
 	// Order "custom" tries Groups in the saved order instead of cheapest first.
 	Order string `json:"order,omitempty"`
+	// Exclude is never routed for this model, pinned or not, so it applies even when Auto is set.
+	Exclude []string `json:"exclude,omitempty"`
 }
 
 const TokenPinOrderCustom = "custom"
@@ -305,7 +348,10 @@ func ResolveTokenPinForModel(mapping map[string]TokenPinEntry, userGroup, model,
 		return baseGroup, false
 	}
 	cleaned := make([]string, 0, len(entry.Groups))
-	seen := make(map[string]struct{}, len(entry.Groups))
+	seen := make(map[string]struct{}, len(entry.Groups)+len(entry.Exclude))
+	for _, g := range entry.Exclude {
+		seen[strings.TrimSpace(g)] = struct{}{}
+	}
 	for _, g := range entry.Groups {
 		g = strings.TrimSpace(g)
 		if g == "" {
@@ -372,10 +418,14 @@ func GetTokenAutoGroups(c *gin.Context, userGroup, tokenGroup string) []string {
 	if !IsCompositeTokenGroup(tokenGroup) {
 		return GetRequestAutoGroups(c, userGroup)
 	}
+	blocked := RequestBlockedGroups(c)
 	usable := GetUserUsableGroups(userGroup)
 	groups := make([]string, 0)
 	for _, g := range ParseTokenGroups(tokenGroup) {
 		if _, ok := usable[g]; !ok {
+			continue
+		}
+		if slices.Contains(blocked, g) {
 			continue
 		}
 		if !ratio_setting.ContainsGroupRatio(g) {

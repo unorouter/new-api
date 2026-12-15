@@ -28,8 +28,9 @@ import (
 // use is dropped rather than refused. A group the token already pinned for that
 // model stays even while unusable: lanes go dormant and come back, saving the
 // key must not erase the owner's choice, and request time skips it meanwhile
-// (ResolveTokenPinForModel). An entry left with no groups, no band and no auto
-// flag is dropped, which sends that model back to the token's base group.
+// (ResolveTokenPinForModel). A group both pinned and blocked stays blocked only.
+// An entry left with no groups, no band, no auto flag and no block is dropped,
+// which sends that model back to the token's base group.
 func sanitizeTokenGroupMapping(userId int, mappingJSON string, previousJSON string) (string, error) {
 	mappingJSON = strings.TrimSpace(mappingJSON)
 	if mappingJSON == "" || mappingJSON == "{}" {
@@ -68,10 +69,23 @@ func sanitizeTokenGroupMapping(userId int, mappingJSON string, previousJSON stri
 		default:
 			return "", fmt.Errorf("model %q has an unknown failover order %q", m, entry.Order)
 		}
+		blocked := make([]string, 0, len(entry.Exclude))
+		for _, g := range entry.Exclude {
+			g = strings.TrimSpace(g)
+			if g == "" || g == "auto" || slices.Contains(blocked, g) {
+				continue
+			}
+			_, ok := usable[g]
+			if (!ok || !ratio_setting.ContainsGroupRatio(g)) && !slices.Contains(previous[m].Exclude, g) {
+				continue
+			}
+			blocked = append(blocked, g)
+		}
+		entry.Exclude = blocked
 		kept := make([]string, 0, len(entry.Groups))
 		for _, g := range entry.Groups {
 			g = strings.TrimSpace(g)
-			if g == "" {
+			if g == "" || slices.Contains(blocked, g) {
 				continue
 			}
 			if g == "auto" {
@@ -84,7 +98,7 @@ func sanitizeTokenGroupMapping(userId int, mappingJSON string, previousJSON stri
 			}
 			kept = append(kept, g)
 		}
-		if len(kept) == 0 && !entry.HasBand() && !entry.Auto {
+		if len(kept) == 0 && !entry.HasBand() && !entry.Auto && len(blocked) == 0 {
 			delete(mapping, m)
 			continue
 		}
