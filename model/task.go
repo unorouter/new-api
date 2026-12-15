@@ -230,6 +230,9 @@ func (t *Task) GetResultURL() string {
 		}
 		return t.PrivateData.ResultURL
 	}
+	if len(t.PrivateData.ResultURLs) > 0 {
+		return t.PrivateData.ResultURLs[0]
+	}
 	if t.HasLegacyResultURL() {
 		return t.FailReason
 	}
