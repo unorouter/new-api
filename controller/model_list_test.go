@@ -695,3 +695,75 @@ func TestSetupLoginDoesNotTouchPasswordWhenPasswordFieldOmitted(t *testing.T) {
 	require.NoError(t, db.First(&stored, user.Id).Error)
 	assert.Equal(t, hashedPassword, stored.Password)
 }
+
+func TestListModelInfoServesLiteLLMShape(t *testing.T) {
+	withSelfUseModeEnabled(t)
+	db := setupModelListControllerTestDB(t)
+
+	originalMemoryCacheEnabled := common.MemoryCacheEnabled
+	originalModelRatio := ratio_setting.ModelRatio2JSONString()
+	originalCompletionRatio := ratio_setting.CompletionRatio2JSONString()
+	originalGroupRatio := ratio_setting.GroupRatio2JSONString()
+	common.MemoryCacheEnabled = true
+	t.Cleanup(func() {
+		common.MemoryCacheEnabled = originalMemoryCacheEnabled
+		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(originalModelRatio))
+		require.NoError(t, ratio_setting.UpdateCompletionRatioByJSONString(originalCompletionRatio))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(originalGroupRatio))
+		model.InvalidatePricingCache()
+	})
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"zz-info-chat":1.5}`))
+	require.NoError(t, ratio_setting.UpdateCompletionRatioByJSONString(`{"zz-info-chat":4}`))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":0.5}`))
+
+	require.NoError(t, db.Create(&model.User{
+		Id: 1010, Username: "model-info-user", Password: "password",
+		Group: "default", Status: common.UserStatusEnabled,
+	}).Error)
+	require.NoError(t, db.Create(&model.Channel{
+		Id: 710, Type: constant.ChannelTypeOpenAI, Key: "k", Status: common.ChannelStatusEnabled,
+		Name: "model-info-channel", Group: "default", Models: "zz-info-chat,zz-info-image",
+	}).Error)
+	require.NoError(t, db.Create(&[]model.Ability{
+		{Group: "default", Model: "zz-info-chat", ChannelId: 710, Enabled: true},
+		{Group: "default", Model: "zz-info-image", ChannelId: 710, Enabled: true},
+	}).Error)
+	require.NoError(t, db.Create(&[]model.Model{
+		{ModelName: "zz-info-chat", Status: 1, Metadata: `{"contextWindow":200000,"maxOutputTokens":32000,"supportsTools":true,"supportsVision":true,"isReasoning":true,"outputModalities":["text"]}`},
+		{ModelName: "zz-info-image", Status: 1, Metadata: `{"outputModalities":["image"]}`},
+	}).Error)
+
+	model.InitChannelCache()
+	model.InvalidatePricingCache()
+
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/v1/model/info", nil)
+	ctx.Set("id", 1010)
+
+	ListModelInfo(ctx)
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+	var payload dto.LiteLLMModelInfoList
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &payload))
+	byName := map[string]dto.LiteLLMModelDetail{}
+	for _, item := range payload.Data {
+		assert.Equal(t, item.ModelName, item.LiteLLMParams.Model)
+		byName[item.ModelName] = item.ModelInfo
+	}
+	chat, ok := byName["zz-info-chat"]
+	require.True(t, ok)
+	assert.Equal(t, "chat", chat.Mode)
+	assert.True(t, chat.SupportsFunctionCalling)
+	assert.True(t, chat.SupportsVision)
+	assert.True(t, chat.SupportsReasoning)
+	require.NotNil(t, chat.MaxInputTokens)
+	assert.Equal(t, 200000, *chat.MaxInputTokens)
+	require.NotNil(t, chat.MaxOutputTokens)
+	assert.Equal(t, 32000, *chat.MaxOutputTokens)
+	require.NotNil(t, chat.InputCostPerToken)
+	assert.InDelta(t, 1.5*0.5*0.000002, *chat.InputCostPerToken, 1e-15)
+	require.NotNil(t, chat.OutputCostPerToken)
+	assert.InDelta(t, 1.5*0.5*0.000002*4, *chat.OutputCostPerToken, 1e-15)
+	assert.Equal(t, "image_generation", byName["zz-info-image"].Mode)
+}

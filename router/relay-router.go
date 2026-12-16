@@ -146,6 +146,15 @@ func SetRelayRouter(router *gin.Engine, engine *fuego.Engine) {
 		models.GinGet("/:model", RelayRetrieveModel, dto.GinResp[relaydto.OpenAIModels]())
 	}
 
+	modelInfoRouter := router.Group("/v1/model")
+	modelInfoRouter.Use(middleware.RouteTag("relay"))
+	modelInfoRouter.Use(middleware.OptionalTokenAuth())
+	modelInfoRouter.Use(middleware.RequireScope("models:read"))
+	modelInfo := dto.NewRouter(engine, modelInfoRouter, "Relay", secToken())
+	{
+		modelInfo.GinGet("/info", controller.ListModelInfo, dto.GinResp[dto.LiteLLMModelInfoList]())
+	}
+
 	geminiRouter := router.Group("/v1beta/models")
 	geminiRouter.Use(middleware.RouteTag("relay"))
 	geminiRouter.Use(middleware.TokenAuth())

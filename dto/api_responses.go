@@ -114,6 +114,35 @@ type OpenAIModelList struct {
 	Data   any    `json:"data"`
 }
 
+// LiteLLMModelInfoList is GET /v1/model/info in LiteLLM's shape, which coding
+// clients read to learn each model's limits, capabilities and price on load.
+type LiteLLMModelInfoList struct {
+	Data []LiteLLMModelInfo `json:"data"`
+}
+
+type LiteLLMModelInfo struct {
+	ModelName     string             `json:"model_name"`
+	LiteLLMParams LiteLLMParams      `json:"litellm_params"`
+	ModelInfo     LiteLLMModelDetail `json:"model_info"`
+}
+
+type LiteLLMParams struct {
+	Model string `json:"model"`
+}
+
+type LiteLLMModelDetail struct {
+	Mode                    string   `json:"mode"`
+	MaxInputTokens          *int     `json:"max_input_tokens,omitempty"`
+	MaxOutputTokens         *int     `json:"max_output_tokens,omitempty"`
+	SupportsFunctionCalling bool     `json:"supports_function_calling"`
+	SupportsVision          bool     `json:"supports_vision"`
+	SupportsPdfInput        bool     `json:"supports_pdf_input"`
+	SupportsReasoning       bool     `json:"supports_reasoning"`
+	InputCostPerToken       *float64 `json:"input_cost_per_token,omitempty"`
+	OutputCostPerToken      *float64 `json:"output_cost_per_token,omitempty"`
+	CacheReadInputTokenCost *float64 `json:"cache_read_input_token_cost,omitempty"`
+}
+
 // CreditSummary is the response for GET /api/token/credit_summary.
 type CreditSummary struct {
 	Object         string `json:"object"`

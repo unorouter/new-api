@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"slices"
@@ -331,10 +332,29 @@ func (p modelListPolicy) allows(name string) bool {
 	return p.acceptUnsetPrice || helper.HasModelBillingConfig(name)
 }
 
-func ListModels(c *gin.Context, modelType int) {
+// callableModelNames is the model set a caller's key may use, shared by every
+// model listing so they never disagree.
+func callableModelNames(c *gin.Context) ([]string, modelListGroups, error) {
 	policy := requestModelListPolicy(c)
-	userModelNames := make([]string, 0)
 	groups, err := getModelListGroups(c)
+	if err != nil {
+		return nil, groups, err
+	}
+	models := service.GetGroupsEnabledModels(groups.ownerGroups)
+	if groups.anonymous {
+		models = model.GetEnabledModels()
+	}
+	names := make([]string, 0, len(models))
+	for _, modelName := range models {
+		if policy.allows(modelName) {
+			names = append(names, modelName)
+		}
+	}
+	return names, groups, nil
+}
+
+func ListModels(c *gin.Context, modelType int) {
+	userModelNames, groups, err := callableModelNames(c)
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
@@ -343,16 +363,6 @@ func ListModels(c *gin.Context, modelType int) {
 		return
 	}
 	ownerGroups := groups.ownerGroups
-	models := service.GetGroupsEnabledModels(ownerGroups)
-	if groups.anonymous {
-		models = model.GetEnabledModels()
-	}
-	for _, modelName := range models {
-		if !policy.allows(modelName) {
-			continue
-		}
-		userModelNames = append(userModelNames, modelName)
-	}
 
 	ownerByModel := map[string]string{}
 	if len(ownerGroups) > 0 {
@@ -407,6 +417,80 @@ func ListModels(c *gin.Context, modelType int) {
 			Data:   userOpenAiModels,
 		})
 	}
+}
+
+// ListModelInfo answers LiteLLM's /v1/model/info, so clients built for it
+// (OpenCode's LiteLLM provider) load our catalog with working tools, limits and
+// prices, and pick up new models on their own.
+func ListModelInfo(c *gin.Context) {
+	names, groups, err := callableModelNames(c)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"message": "get user group failed"}})
+		return
+	}
+	pricing := make(map[string]model.Pricing)
+	for _, p := range model.GetPricing() {
+		pricing[p.ModelName] = p
+	}
+	groupRatio := ratio_setting.GetGroupRatioCopy()
+	data := make([]dto.LiteLLMModelInfo, 0, len(names))
+	for _, name := range names {
+		p := pricing[name]
+		var meta dto.ModelMetadata
+		if p.Metadata != "" {
+			_ = common.UnmarshalJsonStr(p.Metadata, &meta)
+		}
+		detail := dto.LiteLLMModelDetail{
+			Mode:                    meta.Mode,
+			SupportsFunctionCalling: meta.SupportsTools,
+			SupportsVision:          meta.SupportsVision,
+			SupportsPdfInput:        meta.SupportsPdf,
+			SupportsReasoning:       meta.IsReasoning,
+		}
+		// Image and video models list "chat" nowhere, so a chat client skips them.
+		if len(meta.OutputModalities) > 0 && !slices.Contains(meta.OutputModalities, "text") {
+			detail.Mode = "image_generation"
+		}
+		if detail.Mode == "" {
+			detail.Mode = "chat"
+		}
+		if limit := cmp.Or(meta.MaxInputTokens, meta.ContextWindow); limit > 0 {
+			detail.MaxInputTokens = &limit
+		}
+		if meta.MaxOutputTokens > 0 {
+			detail.MaxOutputTokens = &meta.MaxOutputTokens
+		}
+		if p.QuotaType == 0 && p.ModelRatio > 0 {
+			// The cheapest group the caller may route to, as auto routing would pick.
+			best := 0.0
+			for _, g := range p.EnableGroup {
+				if !groups.anonymous && !slices.Contains(groups.ownerGroups, g) {
+					continue
+				}
+				if r, ok := groupRatio[g]; ok && (best == 0 || r < best) {
+					best = r
+				}
+			}
+			if best == 0 {
+				best = 1
+			}
+			// A model ratio of 1 is $0.002 per 1K tokens.
+			input := p.ModelRatio * best * 0.000002
+			output := input * p.CompletionRatio
+			detail.InputCostPerToken = &input
+			detail.OutputCostPerToken = &output
+			if p.CacheRatio != nil {
+				cached := input * *p.CacheRatio
+				detail.CacheReadInputTokenCost = &cached
+			}
+		}
+		data = append(data, dto.LiteLLMModelInfo{
+			ModelName:     name,
+			LiteLLMParams: dto.LiteLLMParams{Model: name},
+			ModelInfo:     detail,
+		})
+	}
+	c.JSON(http.StatusOK, dto.LiteLLMModelInfoList{Data: data})
 }
 
 func ChannelListModels(c fuego.ContextNoBody) (*dto.Response[[]relaydto.OpenAIModels], error) {
