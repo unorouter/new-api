@@ -136,7 +136,11 @@ func fetchCreemPartners() (map[string]creemPartner, error) {
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("x-api-key", setting.CreemApiKey)
+		apiKey := setting.CreemAffiliateApiKey
+		if apiKey == "" {
+			apiKey = setting.CreemApiKey
+		}
+		req.Header.Set("x-api-key", apiKey)
 		resp, err := client.Do(req)
 		if err != nil {
 			return nil, err

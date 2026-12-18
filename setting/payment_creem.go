@@ -30,6 +30,10 @@ var CreemAffiliateMinAccountDays = 14
 // checkouts until reviewed. 0 disables the cap.
 var CreemAffiliateMonthlyCapUSD = 300.0
 
+// Read-only key (affiliates:read) for the partner lookup. The checkout key is
+// scoped without it on purpose. Empty falls back to CreemApiKey.
+var CreemAffiliateApiKey = ""
+
 // Comma separated partner codes held back, set by a dispute on a referred top-up
 // or by hand.
 var CreemAffiliateBlockedCodes = ""
