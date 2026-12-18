@@ -6753,6 +6753,7 @@
     "Third-party source risk": "Риск сторонних источников",
     "Third-party sources are run by others. Read the plugin code before installing it.": "Сторонние источники ведут другие люди. Прочитайте код плагина перед установкой.",
     "Third-party-only plugins become unavailable immediately. In-flight tasks will be handled by timeout cleanup.": "Сторонние плагины сразу станут недоступны. Активные задачи обработает очистка по тайм-ауту.",
+    "An account with this email already exists. Sign in with your password or another linked account, then link {{provider}} in account settings": "Аккаунт с этой почтой уже существует. Войдите по паролю или через другой привязанный аккаунт, затем привяжите {{provider}} в настройках аккаунта",
     "This {{provider}} account cannot be linked to an existing account automatically, please sign in or register another way and then link {{provider}} in account settings": "Этот аккаунт {{provider}} нельзя автоматически привязать к существующему аккаунту. Войдите или зарегистрируйтесь другим способом, затем привяжите {{provider}} в настройках аккаунта",
     "This {{provider}} account has already been bound": "Этот аккаунт {{provider}} уже привязан",
     "This account is already logged in on another credential of this plugin": "Этот аккаунт уже используется в других учетных данных этого плагина",

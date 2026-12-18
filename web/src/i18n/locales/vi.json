@@ -6753,6 +6753,7 @@
     "Third-party source risk": "Rủi ro nguồn bên thứ ba",
     "Third-party sources are run by others. Read the plugin code before installing it.": "Nguồn bên thứ ba do người khác quản lý. Hãy đọc mã plugin trước khi cài đặt.",
     "Third-party-only plugins become unavailable immediately. In-flight tasks will be handled by timeout cleanup.": "Plugin chỉ có từ bên thứ ba sẽ ngừng hoạt động ngay. Tác vụ đang chạy sẽ được xử lý khi dọn dẹp quá hạn.",
+    "An account with this email already exists. Sign in with your password or another linked account, then link {{provider}} in account settings": "Đã có tài khoản với email này. Hãy đăng nhập bằng mật khẩu hoặc tài khoản liên kết khác, sau đó liên kết {{provider}} trong cài đặt tài khoản",
     "This {{provider}} account cannot be linked to an existing account automatically, please sign in or register another way and then link {{provider}} in account settings": "Không thể tự động liên kết tài khoản {{provider}} này với tài khoản hiện có. Vui lòng đăng nhập hoặc đăng ký bằng cách khác, sau đó liên kết {{provider}} trong cài đặt tài khoản",
     "This {{provider}} account has already been bound": "Tài khoản {{provider}} này đã được liên kết",
     "This account is already logged in on another credential of this plugin": "Tài khoản này đã được đăng nhập ở thông tin xác thực khác của plugin này",

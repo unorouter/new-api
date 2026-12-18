@@ -6753,6 +6753,7 @@
     "Third-party source risk": "第三方來源風險",
     "Third-party sources are run by others. Read the plugin code before installing it.": "第三方來源由他人維護，安裝前請先查看外掛程式碼。",
     "Third-party-only plugins become unavailable immediately. In-flight tasks will be handled by timeout cleanup.": "純第三方外掛將立即不可用，進行中的任務將由逾時清理處理。",
+    "An account with this email already exists. Sign in with your password or another linked account, then link {{provider}} in account settings": "此電子郵件已有帳戶。請先用密碼或其他已綁定的方式登入，然後在帳戶設定中綁定 {{provider}}",
     "This {{provider}} account cannot be linked to an existing account automatically, please sign in or register another way and then link {{provider}} in account settings": "無法自動將該 {{provider}} 帳號關聯到現有帳號，請使用其他方式登入或註冊後，在帳號設定中綁定 {{provider}}",
     "This {{provider}} account has already been bound": "該 {{provider}} 帳號已被綁定",
     "This account is already logged in on another credential of this plugin": "此帳號已在該外掛的其他憑證中登入",

@@ -6753,6 +6753,7 @@
     "Third-party source risk": "Risque des sources tierces",
     "Third-party sources are run by others. Read the plugin code before installing it.": "Les sources tierces sont gérées par d’autres. Lisez le code du plugin avant de l’installer.",
     "Third-party-only plugins become unavailable immediately. In-flight tasks will be handled by timeout cleanup.": "Les plugins tiers deviennent immédiatement indisponibles. Les tâches en cours seront gérées par le nettoyage après expiration.",
+    "An account with this email already exists. Sign in with your password or another linked account, then link {{provider}} in account settings": "Un compte existe déjà avec cet e-mail. Connectez-vous avec votre mot de passe ou un autre compte lié, puis liez {{provider}} dans les paramètres du compte",
     "This {{provider}} account cannot be linked to an existing account automatically, please sign in or register another way and then link {{provider}} in account settings": "Ce compte {{provider}} ne peut pas être lié automatiquement à un compte existant. Connectez-vous ou inscrivez-vous d’une autre manière, puis liez {{provider}} dans les paramètres du compte",
     "This {{provider}} account has already been bound": "Ce compte {{provider}} est déjà lié",
     "This account is already logged in on another credential of this plugin": "Ce compte est déjà connecté sur un autre identifiant de ce plugin",

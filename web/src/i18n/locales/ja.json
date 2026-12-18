@@ -6753,6 +6753,7 @@
     "Third-party source risk": "サードパーティソースのリスク",
     "Third-party sources are run by others. Read the plugin code before installing it.": "サードパーティのソースは他者が運営しています。インストール前にプラグインのコードを確認してください。",
     "Third-party-only plugins become unavailable immediately. In-flight tasks will be handled by timeout cleanup.": "サードパーティ専用プラグインは直ちに利用不可になります。処理中タスクはタイムアウト清掃で処理されます。",
+    "An account with this email already exists. Sign in with your password or another linked account, then link {{provider}} in account settings": "このメールアドレスのアカウントはすでに存在します。パスワードまたは連携済みの別の方法でサインインしてから、アカウント設定で {{provider}} を連携してください",
     "This {{provider}} account cannot be linked to an existing account automatically, please sign in or register another way and then link {{provider}} in account settings": "この {{provider}} アカウントは既存のアカウントに自動で連携できません。別の方法でログインまたは登録してから、アカウント設定で {{provider}} を連携してください",
     "This {{provider}} account has already been bound": "この {{provider}} アカウントは既に連携されています",
     "This account is already logged in on another credential of this plugin": "このアカウントは、このプラグインの別の認証情報でログイン済みです",
