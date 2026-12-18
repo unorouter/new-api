@@ -20,3 +20,16 @@ var CreemFeePercent = 0.0
 // Above this the fixed cut is small enough relative to the top-up to absorb, so
 // no fee is added. 0 applies the fee to every custom amount.
 var CreemFeeThreshold = 2.0
+
+// Partner (Creem affiliate) safeguards. A partner code rides a checkout only for
+// an account this many days old with a vouched identity: stolen card top-ups
+// pushed through a partner's own link come from fresh accounts.
+var CreemAffiliateMinAccountDays = 14
+
+// Monthly referred top-ups (USD) per partner above which its code stops riding
+// checkouts until reviewed. 0 disables the cap.
+var CreemAffiliateMonthlyCapUSD = 300.0
+
+// Comma separated partner codes held back, set by a dispute on a referred top-up
+// or by hand.
+var CreemAffiliateBlockedCodes = ""

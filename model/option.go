@@ -115,6 +115,9 @@ func InitOptionMap() {
 	common.OptionMap["CreemFeeFixed"] = strconv.FormatFloat(setting.CreemFeeFixed, 'f', -1, 64)
 	common.OptionMap["CreemFeePercent"] = strconv.FormatFloat(setting.CreemFeePercent, 'f', -1, 64)
 	common.OptionMap["CardTopUpNewAccountCapUSD"] = strconv.FormatFloat(setting.CardTopUpNewAccountCapUSD, 'f', -1, 64)
+	common.OptionMap["CreemAffiliateMinAccountDays"] = strconv.Itoa(setting.CreemAffiliateMinAccountDays)
+	common.OptionMap["CreemAffiliateMonthlyCapUSD"] = strconv.FormatFloat(setting.CreemAffiliateMonthlyCapUSD, 'f', -1, 64)
+	common.OptionMap["CreemAffiliateBlockedCodes"] = setting.CreemAffiliateBlockedCodes
 	common.OptionMap["CreemFeeThreshold"] = strconv.FormatFloat(setting.CreemFeeThreshold, 'f', -1, 64)
 	common.OptionMap["CreemWebhookSecret"] = setting.CreemWebhookSecret
 	common.OptionMap["CreemModerationEnabled"] = strconv.FormatBool(setting.CreemModerationEnabled)
@@ -727,6 +730,12 @@ func updateOptionMap(key string, value string) (err error) {
 		setting.CreemFeePercent, _ = strconv.ParseFloat(value, 64)
 	case "CardTopUpNewAccountCapUSD":
 		setting.CardTopUpNewAccountCapUSD, _ = strconv.ParseFloat(value, 64)
+	case "CreemAffiliateMinAccountDays":
+		setting.CreemAffiliateMinAccountDays, _ = strconv.Atoi(value)
+	case "CreemAffiliateMonthlyCapUSD":
+		setting.CreemAffiliateMonthlyCapUSD, _ = strconv.ParseFloat(value, 64)
+	case "CreemAffiliateBlockedCodes":
+		setting.CreemAffiliateBlockedCodes = value
 	case "CreemFeeThreshold":
 		setting.CreemFeeThreshold, _ = strconv.ParseFloat(value, 64)
 	case "CreemWebhookSecret":

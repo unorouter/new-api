@@ -13,6 +13,8 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -30,7 +32,7 @@ import (
 )
 
 // Shape check only; Creem itself decides whether a code is live.
-var creemAffiliateCodePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{4,64}$`)
+var creemAffiliateCodePattern = regexp.MustCompile(`^[A-Za-z0-9-]{4,64}$`)
 
 const (
 	PaymentMethodCreem   = "creem"
@@ -232,13 +234,7 @@ func RequestCreemPay(c fuego.ContextWithBody[dto.CreemPayRequest]) (*dto.Respons
 		return dto.Fail[dto.CreemPayData]("Failed to create order")
 	}
 
-	// The first code Creem accepts sticks to the account, so a partner keeps
-	// earning on every later top-up from any device.
-	userSetting := user.GetSetting()
-	affiliateCode := userSetting.CreemAffiliateCode
-	if affiliateCode == "" && creemAffiliateCodePattern.MatchString(req.AffiliateCode) {
-		affiliateCode = req.AffiliateCode
-	}
+	affiliateCode := creemCheckoutAffiliate(user, req.AffiliateCode, req.AffiliatePaidClick)
 
 	// 创建支付链接，传入用户邮箱
 	checkoutUrl, affiliateAccepted, err := genCreemLink(referenceId, selectedProduct, user.Email, user.Username, customPriceCents, affiliateCode)
@@ -246,11 +242,8 @@ func RequestCreemPay(c fuego.ContextWithBody[dto.CreemPayRequest]) (*dto.Respons
 		log.Printf("failed to get Creem payment link: %s", err.Error())
 		return dto.Fail[dto.CreemPayData]("Failed to start payment")
 	}
-	if affiliateAccepted && userSetting.CreemAffiliateCode == "" {
-		userSetting.CreemAffiliateCode = affiliateCode
-		if err := model.UpdateUserSetting(id, userSetting); err != nil {
-			log.Printf("failed to store Creem affiliate code for user %d: %s", id, err.Error())
-		}
+	if affiliateCode != "" && !affiliateAccepted {
+		forgetCreemAffiliate(id, "Creem rejected the code")
 	}
 
 	log.Printf("Creem order created - UserID: %d, OrderNo: %s, Product: %s, Quota: %d, PayAmount: %.2f, CustomPriceCents: %d", id, referenceId, selectedProduct.Name, payQuota, payAmount, customPriceCents)
@@ -509,6 +502,18 @@ func handleTopUpReversal(c *gin.Context, event *dto.CreemWebhookEvent, rawBody s
 		}
 	}
 
+	if referred, uerr := model.GetUserById(res.UserId, true); uerr == nil {
+		if code := referred.GetSetting().CreemAffiliateCode; code != "" {
+			if dispute && !slices.Contains(strings.Split(setting.CreemAffiliateBlockedCodes, ","), code) {
+				blocked := strings.Trim(setting.CreemAffiliateBlockedCodes+","+code, ",")
+				if oerr := model.UpdateOption("CreemAffiliateBlockedCodes", blocked); oerr != nil {
+					logger.LogError(ctx, fmt.Sprintf("creem affiliate: failed to block partner %s after dispute event_id=%s error=%q", code, event.Id, oerr.Error()))
+				}
+			}
+			logger.LogWarn(ctx, fmt.Sprintf("creem affiliate review: %s on a top-up of user %d referred by partner %s event_id=%s blocked=%t, revoke the commission in the Creem Affiliate Hub", kind, res.UserId, code, event.Id, dispute))
+		}
+	}
+
 	if dispute {
 		if derr := model.DisableUserForFraud(res.UserId); derr != nil {
 			logger.LogError(ctx, fmt.Sprintf("Creem dispute failed to disable user event_id=%s user_id=%d error=%q", event.Id, res.UserId, derr.Error()))
@@ -728,6 +733,55 @@ func handleCheckoutCompleted(c *gin.Context, event *dto.CreemWebhookEvent) {
 
 // customPriceCents > 0 overrides the product's own price for this checkout
 // (Creem's pay-what-you-want field, in cents); 0 leaves the product price.
+// creemCheckoutAffiliate returns the partner code to send on this account's
+// Creem checkout, or "". The first well formed code the site reports is kept on
+// the account, so a partner whose referral is still too new to qualify gets
+// credited once it does, on any device.
+func creemCheckoutAffiliate(user *model.User, candidate string, paidClick bool) string {
+	userSetting := user.GetSetting()
+	if userSetting.CreemAffiliateCode == "" && creemAffiliateCodePattern.MatchString(candidate) {
+		userSetting.CreemAffiliateCode = candidate
+		if err := model.UpdateUserSetting(user.Id, userSetting); err != nil {
+			common.SysLog(fmt.Sprintf("creem affiliate: failed to store partner %s for user %d: %s", candidate, user.Id, err.Error()))
+			return ""
+		}
+		common.SysLog(fmt.Sprintf("creem affiliate: user %d attributed to partner %s paid_click=%t", user.Id, candidate, paidClick))
+	}
+	code := userSetting.CreemAffiliateCode
+	if code == "" {
+		return ""
+	}
+	verdict, reason := service.CreemAffiliateDecision(user, code)
+	switch verdict {
+	case service.CreemAffiliateSend:
+		return code
+	case service.CreemAffiliateDrop:
+		forgetCreemAffiliate(user.Id, reason)
+	default:
+		common.SysLog(fmt.Sprintf("creem affiliate: partner %s held back for user %d: %s", code, user.Id, reason))
+	}
+	return ""
+}
+
+// forgetCreemAffiliate clears the partner code stored on an account.
+func forgetCreemAffiliate(userId int, reason string) {
+	user, err := model.GetUserById(userId, true)
+	if err != nil {
+		return
+	}
+	userSetting := user.GetSetting()
+	code := userSetting.CreemAffiliateCode
+	if code == "" {
+		return
+	}
+	userSetting.CreemAffiliateCode = ""
+	if err := model.UpdateUserSetting(userId, userSetting); err != nil {
+		common.SysLog(fmt.Sprintf("creem affiliate: failed to drop partner %s for user %d: %s", code, userId, err.Error()))
+		return
+	}
+	common.SysLog(fmt.Sprintf("creem affiliate: dropped partner %s for user %d: %s", code, userId, reason))
+}
+
 // genCreemLink creates a Creem checkout. A rejected affiliate code never blocks
 // a payment: the checkout is retried once without it, and the bool reports
 // whether the code was accepted.

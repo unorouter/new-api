@@ -98,6 +98,9 @@ type CreemPayRequest struct {
 	// Creem affiliate code the site captured from an ?aff= link. Only used when
 	// the account has none stored yet.
 	AffiliateCode string `json:"affiliate_code"`
+	// The partner link was opened from a paid ad click (gclid, fbclid and alike),
+	// the pattern of brand bidding. Logged for review, it does not block.
+	AffiliatePaidClick bool `json:"affiliate_paid_click"`
 }
 
 // AdminCompleteTopupRequest is the request body for POST /api/user/topup/complete.

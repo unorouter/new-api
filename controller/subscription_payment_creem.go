@@ -99,7 +99,7 @@ func SubscriptionRequestCreemPay(c fuego.ContextWithBody[dto.SubscriptionCreemPa
 
 	// 0: subscriptions always charge the plan's configured price, never a
 	// custom amount.
-	checkoutUrl, _, err := genCreemLink(referenceId, product, user.Email, user.Username, 0, user.GetSetting().CreemAffiliateCode)
+	checkoutUrl, _, err := genCreemLink(referenceId, product, user.Email, user.Username, 0, creemCheckoutAffiliate(user, "", false))
 	if err != nil {
 		log.Printf("failed to get Creem payment link: %s", err.Error())
 		return dto.Fail[dto.CreemPayData]("Failed to start payment")
