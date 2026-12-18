@@ -1,8 +1,9 @@
 package common
 
 import (
-	"errors"
+	"context"
 	"crypto/subtle"
+	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -87,9 +88,21 @@ func verifyCodeInMemory(key string, code string, purpose string) bool {
 	return subtle.ConstantTimeCompare([]byte(code), []byte(value.code)) == 1
 }
 
+// consumeCodeScript deletes the stored code only when it matches, so a wrong
+// guess cannot burn a real user's code and a match cannot be replayed.
+var consumeCodeScript = redis.NewScript(`if redis.call("GET", KEYS[1]) == ARGV[1] then return redis.call("DEL", KEYS[1]) end return 0`)
+
 // ConsumeCodeWithKey atomically verifies and removes a single-use code so
-// concurrent requests cannot replay the same token.
+// concurrent requests cannot replay the same token. It reads where
+// RegisterVerificationCodeWithKey wrote: Redis first, the in-memory map only
+// for a code registered while Redis was failing.
 func ConsumeCodeWithKey(key string, code string, purpose string) bool {
+	if RedisEnabled && code != "" {
+		deleted, err := consumeCodeScript.Run(context.Background(), RDB, []string{verificationRedisKey(key, purpose)}, code).Int()
+		if err == nil && deleted == 1 {
+			return true
+		}
+	}
 	verificationMutex.Lock()
 	defer verificationMutex.Unlock()
 	mapKey := purpose + key
