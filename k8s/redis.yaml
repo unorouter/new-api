@@ -139,6 +139,20 @@ data:
         echo "sentinel auth-user newapi sentinel" >> /sentinel/sentinel.conf
         echo "sentinel auth-pass newapi $SENTINEL_PASSWORD" >> /sentinel/sentinel.conf
       fi
+      # Sentinel never forgets a replica or peer it once saw, so every pod move leaves its old IP
+      # behind, dialed forever (millions of policy drops a week). Forget them once they are down,
+      # on this Sentinel only and staggered per pod, so the other two always keep the quorum.
+      (
+        sleep $((300 + ${POD_NAME##*-} * 200))
+        while :; do
+          stale=$( { redis-cli --raw -p 26379 sentinel replicas newapi; redis-cli --raw -p 26379 sentinel sentinels newapi; } 2>/dev/null | grep -c "s_down")
+          if [ "${stale:-0}" -gt 0 ]; then
+            echo "sentinel: forgetting $stale down replica or peer entries"
+            redis-cli -p 26379 sentinel reset newapi >/dev/null 2>&1
+          fi
+          sleep 600
+        done
+      ) &
       exec redis-sentinel /sentinel/sentinel.conf
       ;;
     live)
