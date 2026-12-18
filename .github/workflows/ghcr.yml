@@ -67,6 +67,22 @@ jobs:
           path: /tmp/digests/*
           retention-days: 1
 
+  # Direct pushes skip the PR CI, so the outbound fetch check gates the deploy here.
+  fetch-guard:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Outbound HTTP clients are SSRF protected or explained
+        env:
+          GOWORK: 'off'
+        run: go test -run 'TestOutboundHTTPClientsAreGuardedOrExplained|TestSSRFProtection' ./common/
+
   # Stitch the two per-arch digests into one multi-arch manifest under the real tags.
   manifest:
     runs-on: ubuntu-latest
@@ -111,7 +127,7 @@ jobs:
   # ArgoCD sees nothing to do, and the deploy silently never happens.
   deploy:
     runs-on: ubuntu-latest
-    needs: manifest
+    needs: [manifest, fetch-guard]
     permissions:
       contents: write
     steps:

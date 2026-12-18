@@ -165,6 +165,7 @@ func exchangeJwtForAccessToken(signedJWT string, proxy string) (string, time.Dur
 	data.Set("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer")
 	data.Set("assertion", signedJWT)
 
+	// fetch-ok: fixed token host through the channel proxy
 	client, err := service.GetHttpClientWithProxy(proxy)
 	if err != nil {
 		return "", 0, fmt.Errorf("new proxy http client failed: %w", err)

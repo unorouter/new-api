@@ -33,6 +33,7 @@ func getWeChatIdByCode(code string) (string, error) {
 		return "", err
 	}
 	req.Header.Set("Authorization", common.WeChatServerToken)
+	// fetch-ok: admin configured WeChat server
 	client := http.Client{
 		Timeout: 5 * time.Second,
 	}

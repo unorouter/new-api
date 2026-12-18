@@ -34,6 +34,7 @@ func CapturePostHog(distinctId string, event string, properties map[string]inter
 		if err != nil {
 			return
 		}
+		// fetch-ok: operator configured analytics host
 		client := &http.Client{Timeout: 5 * time.Second}
 		resp, err := client.Post(host+"/i/v0/e/", "application/json", bytes.NewReader(body))
 		if err != nil {

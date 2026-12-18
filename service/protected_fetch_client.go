@@ -97,6 +97,7 @@ func newProtectedFetchHTTPClientWithProxy(resolver ssrfResolver, dialContext fun
 		proxy = http.ProxyFromEnvironment
 	}
 
+	// fetch-ok: this is the SSRF protected client
 	client := &http.Client{
 		Transport: &ssrfProtectedRoundTripper{
 			resolver:      resolver,

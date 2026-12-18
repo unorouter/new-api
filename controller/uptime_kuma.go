@@ -124,6 +124,7 @@ func GetUptimeKumaStatus(c fuego.ContextNoBody) (*dto.Response[[]dto.UptimeGroup
 		ctx, cancel := context.WithTimeout(context.Background(), requestTimeout)
 		defer cancel()
 
+		// fetch-ok: admin configured status page
 		client := &http.Client{Timeout: httpTimeout}
 		results := make([]dto.UptimeGroupResult, len(groups))
 

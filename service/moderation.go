@@ -247,6 +247,7 @@ func (openAIModerationProvider) screen(ctx context.Context, prompt string) (mode
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", "application/json")
 
+	// fetch-ok: admin configured or fixed moderation endpoint
 	resp, err := http.DefaultClient.Do(req)
 	// One quick retry on 429 (rate limit) to ride out short bursts before falling
 	// through to the next provider.
@@ -260,6 +261,7 @@ func (openAIModerationProvider) screen(ctx context.Context, prompt string) (mode
 		if retryErr == nil {
 			retryReq.Header.Set("Authorization", "Bearer "+apiKey)
 			retryReq.Header.Set("Content-Type", "application/json")
+			// fetch-ok: admin configured or fixed moderation endpoint
 			resp, err = http.DefaultClient.Do(retryReq)
 		}
 	}
@@ -348,6 +350,7 @@ func (creemModerationProvider) screen(ctx context.Context, prompt string) (moder
 	req.Header.Set("x-api-key", setting.CreemApiKey)
 	req.Header.Set("content-type", "application/json")
 
+	// fetch-ok: admin configured or fixed moderation endpoint
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return moderationOutcome{}, fmt.Errorf("call failed: %w", err)

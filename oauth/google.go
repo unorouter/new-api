@@ -71,6 +71,7 @@ func (p *GoogleProvider) ExchangeToken(ctx context.Context, code string, c *gin.
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 
+	// fetch-ok: fixed provider host
 	client := http.Client{
 		Timeout: 5 * time.Second,
 	}
@@ -116,6 +117,7 @@ func (p *GoogleProvider) GetUserInfo(ctx context.Context, token *OAuthToken) (*O
 	}
 	req.Header.Set("Authorization", "Bearer "+token.AccessToken)
 
+	// fetch-ok: fixed provider host
 	client := http.Client{
 		Timeout: 5 * time.Second,
 	}

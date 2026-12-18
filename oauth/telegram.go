@@ -85,6 +85,7 @@ type TelegramProvider struct {
 }
 
 func init() {
+	// fetch-ok: fixed provider host
 	Register("telegram", NewTelegramProvider(&http.Client{Timeout: 20 * time.Second}))
 }
 

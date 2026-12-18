@@ -63,6 +63,7 @@ func PluginFetcher(plugin *jsplugin.LoadedPlugin, baseURL, proxy string, setting
 		if err := jsplugin.ValidateRequestURL(request.URL, baseURL, plugin.Meta.AllowedHosts); err != nil {
 			return jsplugin.FetchResponse{}, err
 		}
+		// fetch-ok: plugin hosts checked by ValidateRequestURL
 		client, err := GetHttpClientWithProxySettings(proxy, setting)
 		if err != nil {
 			return jsplugin.FetchResponse{}, err
@@ -82,6 +83,7 @@ func RequestPluginFetcher(plugin *jsplugin.LoadedPlugin, config json.RawMessage)
 		if err := jsplugin.ValidateServiceURL(request.URL, hosts); err != nil {
 			return jsplugin.FetchResponse{}, err
 		}
+		// fetch-ok: plugin hosts checked by ValidateRequestURL
 		client, err := GetHttpClientWithProxySettings("", dto.ChannelSettings{})
 		if err != nil {
 			return jsplugin.FetchResponse{}, err

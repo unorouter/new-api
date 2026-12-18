@@ -276,6 +276,7 @@ func FetchUpstreamRatios(c fuego.ContextWithBody[dto.FetchUpstreamRatiosRequest]
 		}
 		return dialer.DialContext(ctx, network, addr)
 	}
+	// fetch-ok: root configured sync sources
 	client := &http.Client{Transport: transport}
 
 	for _, chn := range upstreams {

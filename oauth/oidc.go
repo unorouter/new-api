@@ -71,6 +71,7 @@ func (p *OIDCProvider) ExchangeToken(ctx context.Context, code string, c *gin.Co
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 
+	// fetch-ok: admin configured identity provider endpoints
 	client := http.Client{
 		Timeout: 5 * time.Second,
 	}
@@ -118,6 +119,7 @@ func (p *OIDCProvider) GetUserInfo(ctx context.Context, token *OAuthToken) (*OAu
 	}
 	req.Header.Set("Authorization", "Bearer "+token.AccessToken)
 
+	// fetch-ok: admin configured identity provider endpoints
 	client := http.Client{
 		Timeout: 5 * time.Second,
 	}

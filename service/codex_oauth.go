@@ -197,11 +197,13 @@ func exchangeCodexAuthorizationCode(
 }
 
 func getCodexOAuthHTTPClient(proxyURL string) (*http.Client, error) {
+	// fetch-ok: fixed vendor hosts through the channel proxy
 	baseClient, err := GetHttpClientWithProxy(strings.TrimSpace(proxyURL))
 	if err != nil {
 		return nil, err
 	}
 	if baseClient == nil {
+		// fetch-ok: fixed vendor hosts through the channel proxy
 		return &http.Client{Timeout: defaultHTTPTimeout}, nil
 	}
 	clientCopy := *baseClient

@@ -103,6 +103,7 @@ type WorkerRequest struct {
 
 // DoWorkerRequest 通过Worker发送请求
 func DoWorkerRequest(req *WorkerRequest) (*http.Response, error) {
+	// fetch-ok: admin configured worker, the target URL is SSRF validated first
 	return doWorkerRequest(context.Background(), GetHttpClient(), req)
 }
 
@@ -146,6 +147,7 @@ func DoDownloadRequest(ctx context.Context, originUrl string, reason ...string) 
 			URL: originUrl,
 			Key: system_setting.WorkerValidKey,
 		}
+		// fetch-ok: admin configured worker, the target URL is SSRF validated first
 		client := *GetHttpClient()
 		client.Timeout = mediaFetchTimeout
 		return doWorkerRequest(ctx, &client, req)

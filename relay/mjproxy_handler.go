@@ -45,6 +45,7 @@ func RelayMidjourneyImage(c *gin.Context) {
 		channelSetting := channel.GetSetting()
 		proxy = channelSetting.Proxy
 		if proxy != "" {
+			// fetch-ok: channel proxy, the image URL is SSRF validated before the request
 			if httpClient, err = service.GetHttpClientWithProxySettings(proxy, channelSetting); err != nil {
 				c.JSON(400, gin.H{
 					"error": "proxy_url_invalid",

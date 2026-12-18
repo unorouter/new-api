@@ -19,6 +19,7 @@ import (
 // granted. The bot is cluster-internal and answers what the tag is worth.
 var botBaseURL = strings.TrimRight(common.GetEnvOrDefaultString("BOT_INTERNAL_URL", ""), "/")
 
+// fetch-ok: cluster internal bot URL from env
 var botClient = &http.Client{Timeout: 3 * time.Second}
 
 type botTagStatus struct {

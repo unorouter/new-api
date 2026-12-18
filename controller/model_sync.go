@@ -109,6 +109,7 @@ func newHTTPClient() *http.Client {
 		}
 		return dialer.DialContext(ctx, network, addr)
 	}
+	// fetch-ok: fixed metadata host
 	return &http.Client{Transport: transport}
 }
 

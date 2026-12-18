@@ -102,6 +102,7 @@ func fetchInferenceStatus(ctx context.Context, channel *model.Channel) (*inferen
 		headers.Del("Authorization")
 	}
 	settings := channel.GetSetting()
+	// fetch-ok: admin configured channel base URL
 	client, err := service.GetHttpClientWithProxySettings(settings.Proxy, settings)
 	if err != nil {
 		return nil, errors.New("Invalid channel proxy")

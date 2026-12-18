@@ -106,6 +106,7 @@ func FetchCustomOAuthDiscovery(c fuego.ContextWithBody[dto.FetchCustomOAuthDisco
 	}
 	httpReq.Header.Set("Accept", "application/json")
 
+	// fetch-ok: root only discovery of an admin configured identity provider
 	client := &http.Client{Timeout: 20 * time.Second}
 	resp, err := client.Do(httpReq)
 	if err != nil {

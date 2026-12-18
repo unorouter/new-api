@@ -367,6 +367,7 @@ func sendFetchModelsRequest(method string, requestURL string, channel *model.Cha
 		}
 	}
 	setting := channel.GetSetting()
+	// fetch-ok: admin configured channel base URL
 	client, err := service.GetHttpClientWithProxySettings(setting.Proxy, setting)
 	if err != nil {
 		return nil, err
@@ -604,6 +605,7 @@ func pluginKeyIndex(channel *model.Channel, key string) int {
 // channel's proxy and TLS setting. The caller closes the response body.
 func sendChannelRequest(channel *model.Channel, request *http.Request) (*http.Response, error) {
 	setting := channel.GetSetting()
+	// fetch-ok: admin configured channel base URL
 	client, err := service.GetHttpClientWithProxySettings(setting.Proxy, setting)
 	if err != nil {
 		return nil, err

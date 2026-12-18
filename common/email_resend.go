@@ -10,6 +10,7 @@ import (
 	"time"
 )
 
+// fetch-ok: fixed email API host
 var resendEmailClient = &http.Client{
 	Timeout: 20 * time.Second,
 	CheckRedirect: func(_ *http.Request, _ []*http.Request) error {

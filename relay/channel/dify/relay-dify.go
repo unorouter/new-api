@@ -98,6 +98,7 @@ func uploadDifyFile(c *gin.Context, info *relaycommon.RelayInfo, user string, me
 		req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", info.ApiKey))
 
 		// Send request
+		// fetch-ok: admin configured channel base URL
 		client := service.GetHttpClient()
 		resp, err := client.Do(req)
 		if err != nil {

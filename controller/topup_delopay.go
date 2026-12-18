@@ -203,6 +203,7 @@ func createDeloPayPayment(referenceId string, payMoney float64, description, ret
 	// Our reference is stable per order, so a retried create cannot double-charge.
 	req.Header.Set("Idempotency-Key", referenceId)
 
+	// fetch-ok: fixed payment provider host
 	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {

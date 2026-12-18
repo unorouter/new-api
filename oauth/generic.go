@@ -128,6 +128,7 @@ func (p *GenericOAuthProvider) ExchangeToken(ctx context.Context, code string, c
 	logger.LogDebug(ctx, "[OAuth-Generic-%s] ExchangeToken: token_endpoint=%s, redirect_uri=%s, auth_style=%d",
 		p.config.Slug, p.config.TokenEndpoint, redirectUri, authStyle)
 
+	// fetch-ok: admin configured identity provider endpoints
 	client := http.Client{
 		Timeout: 20 * time.Second,
 	}
@@ -208,6 +209,7 @@ func (p *GenericOAuthProvider) GetUserInfo(ctx context.Context, token *OAuthToke
 	req.Header.Set("Authorization", fmt.Sprintf("%s %s", tokenType, token.AccessToken))
 	req.Header.Set("Accept", "application/json")
 
+	// fetch-ok: admin configured identity provider endpoints
 	client := http.Client{
 		Timeout: 20 * time.Second,
 	}

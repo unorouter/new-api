@@ -264,6 +264,7 @@ func fetchPluginResource(ctx context.Context, plugin *jsplugin.LoadedPlugin, can
 	}
 	settings := channel.GetSetting()
 	settings.TLSInsecureSkipVerify = false
+	// fetch-ok: admin configured channel base URL
 	client, err := service.GetHttpClientWithProxySettings(settings.Proxy, settings)
 	if err != nil {
 		return 0, nil, err

@@ -845,6 +845,7 @@ func postCreemCheckout(referenceId string, product *dto.CreemProduct, email stri
 	log.Printf("sending Creem payment request - URL: %s, ProductID: %s, UserEmail: %s, OrderNo: %s", apiUrl, product.ProductId, email, referenceId)
 
 	// 发送请求
+	// fetch-ok: fixed payment provider host
 	client := &http.Client{
 		Timeout: 30 * time.Second,
 	}

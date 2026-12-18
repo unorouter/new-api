@@ -67,6 +67,7 @@ func fetchCodexChannelWhamData(c fuego.ContextNoBody, fetch codexWhamFetchFunc, 
 	}
 
 	setting := ch.GetSetting()
+	// fetch-ok: admin configured channel base URL
 	client, err := service.GetHttpClientWithProxySettings(setting.Proxy, setting)
 	if err != nil {
 		return dto.CodexUsageData{Success: false, Message: err.Error()}, nil

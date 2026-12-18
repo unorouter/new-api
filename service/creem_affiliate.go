@@ -129,6 +129,7 @@ func fetchCreemPartners() (map[string]creemPartner, error) {
 	if setting.CreemTestMode {
 		base = "https://test-api.creem.io"
 	}
+	// fetch-ok: fixed payment provider host
 	client := &http.Client{Timeout: 15 * time.Second}
 	byCode := map[string]creemPartner{}
 	for pageNumber := 1; pageNumber <= 100; pageNumber++ {

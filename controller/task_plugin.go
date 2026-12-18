@@ -96,6 +96,7 @@ func postCommunityPluginInstall(installsURL string, body []byte) bool {
 		return false
 	}
 	request.Header.Set("Content-Type", "application/json")
+	// fetch-ok: fixed community site hosts
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		return false

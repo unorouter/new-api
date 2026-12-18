@@ -64,6 +64,7 @@ func GetResponseBody(method, url string, channel *model.Channel, headers http.He
 		req.Header.Add(k, headers.Get(k))
 	}
 	setting := channel.GetSetting()
+	// fetch-ok: admin configured channel base URL
 	client, err := service.GetHttpClientWithProxySettings(setting.Proxy, setting)
 	if err != nil {
 		return nil, err
@@ -475,6 +476,7 @@ func fetchAdvancedCustomBalance(channel *model.Channel) (channelBalanceResult, e
 		}
 	}
 	setting := channel.GetSetting()
+	// fetch-ok: admin configured channel base URL
 	client, err := service.GetHttpClientWithProxySettings(setting.Proxy, setting)
 	if err != nil {
 		return channelBalanceResult{}, sanitizeFetchModelsError(err, key)

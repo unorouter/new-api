@@ -76,6 +76,7 @@ func digistoreCheckoutLink(ctx context.Context, productId string, tradeNo string
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("X-DS-API-KEY", apiKey)
+	// fetch-ok: fixed payment provider host
 	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
 	if err != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("Digistore24 createBuyUrl failed, using the plain order form link trade_no=%s error=%q", tradeNo, err.Error()))

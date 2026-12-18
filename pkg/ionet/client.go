@@ -24,6 +24,7 @@ type DefaultHTTPClient struct {
 // NewDefaultHTTPClient creates a new default HTTP client
 func NewDefaultHTTPClient(timeout time.Duration) *DefaultHTTPClient {
 	return &DefaultHTTPClient{
+		// fetch-ok: fixed provider API host
 		client: &http.Client{
 			Timeout: timeout,
 		},

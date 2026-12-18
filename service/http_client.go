@@ -159,6 +159,7 @@ func newRelayHTTPTransport() *http.Transport {
 }
 
 func newRelayHTTPClient(transport http.RoundTripper) *http.Client {
+	// fetch-ok: relay client for admin configured upstreams
 	client := &http.Client{
 		Transport:     transport,
 		CheckRedirect: checkRedirect,
@@ -196,6 +197,7 @@ func GetHttpClient() *http.Client {
 // ssrfProtectedHTTPClient 由 InitHttpClient 在启动时初始化，运行期只读。
 func GetSSRFProtectedHTTPClient() *http.Client {
 	if fetchSetting := system_setting.GetFetchSetting(); fetchSetting != nil && !fetchSetting.EnableSSRFProtection {
+		// fetch-ok: SSRF protection is switched off by the admin
 		return GetHttpClient()
 	}
 	return ssrfProtectedHTTPClient
@@ -205,6 +207,7 @@ func GetSSRFProtectedHTTPClient() *http.Client {
 // fetch deadline when protection is off.
 func getMediaFetchHTTPClient() *http.Client {
 	if fetchSetting := system_setting.GetFetchSetting(); fetchSetting != nil && !fetchSetting.EnableSSRFProtection {
+		// fetch-ok: SSRF protection is switched off by the admin
 		client := *GetHttpClient()
 		client.Timeout = mediaFetchTimeout
 		return &client
@@ -432,6 +435,7 @@ func newProxyHTTPClient(proxyURL *url.URL) (*http.Client, error) {
 
 // GetHttpClientWithProxy returns the default client or a cached proxy-enabled client.
 func GetHttpClientWithProxy(rawProxyURL string) (*http.Client, error) {
+	// fetch-ok: relay client helper
 	return GetHttpClientWithProxySettings(rawProxyURL, dto.ChannelSettings{})
 }
 
@@ -466,10 +470,12 @@ func GetHttpClientWithProxySettings(rawProxyURL string, settings dto.ChannelSett
 func getOrCreateDirectClient(policy HTTPTransportPolicy) (*http.Client, error) {
 	defaultPolicy := defaultHTTPTransportPolicy()
 	if policy == defaultPolicy {
+		// fetch-ok: relay client helper
 		if client := GetHttpClient(); client != nil {
 			return client, nil
 		}
 		// Compatibility with pre-init callers: never assign httpClient outside InitHttpClient.
+		// fetch-ok: relay client before InitHttpClient only
 		return http.DefaultClient, nil
 	}
 
@@ -517,5 +523,6 @@ func ResetProxyClientCache() {
 // NewProxyHttpClient is kept for compatibility.
 // Deprecated: use GetHttpClientWithProxy.
 func NewProxyHttpClient(proxyURL string) (*http.Client, error) {
+	// fetch-ok: relay client helper
 	return GetHttpClientWithProxy(proxyURL)
 }

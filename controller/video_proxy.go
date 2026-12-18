@@ -316,6 +316,7 @@ func proxyTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel.T
 
 	client := service.GetSSRFProtectedHTTPClient()
 	if trustedOrigin != nil || proxy != "" {
+		// fetch-ok: channel proxy, the URL is SSRF validated first and on every redirect
 		client, err = service.GetHttpClientWithProxySettings(proxy, setting)
 		if err != nil {
 			return &taskMediaProxyError{
@@ -325,6 +326,7 @@ func proxyTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel.T
 		}
 	}
 	if client == nil {
+		// fetch-ok: nil fallback before InitHttpClient only
 		client = http.DefaultClient
 	}
 
@@ -597,6 +599,7 @@ func (b *taskMediaCancelBody) Close() error {
 
 func doTaskMediaRequest(client *http.Client, request *http.Request, responseHeaderTimeout time.Duration) (*http.Response, error) {
 	if client == nil {
+		// fetch-ok: nil fallback, callers pass the protected client
 		client = http.DefaultClient
 	}
 	requestContext, cancel := context.WithCancel(request.Context())

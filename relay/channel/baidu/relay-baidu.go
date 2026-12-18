@@ -226,6 +226,7 @@ func getBaiduAccessTokenHelper(apiKey string) (*BaiduAccessToken, error) {
 	}
 	req.Header.Add("Content-Type", "application/json")
 	req.Header.Add("Accept", "application/json")
+	// fetch-ok: admin configured channel base URL
 	res, err := service.GetHttpClient().Do(req)
 	if err != nil {
 		return nil, err

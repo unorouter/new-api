@@ -182,6 +182,7 @@ func genNowPaymentsInvoice(c *gin.Context, referenceId string, payMoney float64,
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("x-api-key", setting.NowPaymentsApiKey)
 
+	// fetch-ok: fixed payment provider host
 	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -423,6 +424,7 @@ func fetchNowPaymentsPayment(paymentId string) (*dto.NowPaymentsWebhookEvent, er
 		return nil, err
 	}
 	req.Header.Set("x-api-key", setting.NowPaymentsApiKey)
+	// fetch-ok: fixed payment provider host
 	client := &http.Client{Timeout: 20 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
