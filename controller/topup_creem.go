@@ -12,6 +12,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"regexp"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -27,6 +28,9 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/thanhpk/randstr"
 )
+
+// Shape check only; Creem itself decides whether a code is live.
+var creemAffiliateCodePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{4,64}$`)
 
 const (
 	PaymentMethodCreem   = "creem"
@@ -228,11 +232,25 @@ func RequestCreemPay(c fuego.ContextWithBody[dto.CreemPayRequest]) (*dto.Respons
 		return dto.Fail[dto.CreemPayData]("Failed to create order")
 	}
 
+	// The first code Creem accepts sticks to the account, so a partner keeps
+	// earning on every later top-up from any device.
+	userSetting := user.GetSetting()
+	affiliateCode := userSetting.CreemAffiliateCode
+	if affiliateCode == "" && creemAffiliateCodePattern.MatchString(req.AffiliateCode) {
+		affiliateCode = req.AffiliateCode
+	}
+
 	// 创建支付链接，传入用户邮箱
-	checkoutUrl, err := genCreemLink(referenceId, selectedProduct, user.Email, user.Username, customPriceCents)
+	checkoutUrl, affiliateAccepted, err := genCreemLink(referenceId, selectedProduct, user.Email, user.Username, customPriceCents, affiliateCode)
 	if err != nil {
 		log.Printf("failed to get Creem payment link: %s", err.Error())
 		return dto.Fail[dto.CreemPayData]("Failed to start payment")
+	}
+	if affiliateAccepted && userSetting.CreemAffiliateCode == "" {
+		userSetting.CreemAffiliateCode = affiliateCode
+		if err := model.UpdateUserSetting(id, userSetting); err != nil {
+			log.Printf("failed to store Creem affiliate code for user %d: %s", id, err.Error())
+		}
 	}
 
 	log.Printf("Creem order created - UserID: %d, OrderNo: %s, Product: %s, Quota: %d, PayAmount: %.2f, CustomPriceCents: %d", id, referenceId, selectedProduct.Name, payQuota, payAmount, customPriceCents)
@@ -710,9 +728,22 @@ func handleCheckoutCompleted(c *gin.Context, event *dto.CreemWebhookEvent) {
 
 // customPriceCents > 0 overrides the product's own price for this checkout
 // (Creem's pay-what-you-want field, in cents); 0 leaves the product price.
-func genCreemLink(referenceId string, product *dto.CreemProduct, email string, username string, customPriceCents int) (string, error) {
+// genCreemLink creates a Creem checkout. A rejected affiliate code never blocks
+// a payment: the checkout is retried once without it, and the bool reports
+// whether the code was accepted.
+func genCreemLink(referenceId string, product *dto.CreemProduct, email string, username string, customPriceCents int, affiliateCode string) (string, bool, error) {
+	checkoutUrl, status, err := postCreemCheckout(referenceId, product, email, username, customPriceCents, affiliateCode)
+	if err == nil || affiliateCode == "" || status != http.StatusBadRequest {
+		return checkoutUrl, err == nil && affiliateCode != "", err
+	}
+	log.Printf("Creem rejected affiliate code %q for order %s, retrying without it", affiliateCode, referenceId)
+	checkoutUrl, _, err = postCreemCheckout(referenceId, product, email, username, customPriceCents, "")
+	return checkoutUrl, false, err
+}
+
+func postCreemCheckout(referenceId string, product *dto.CreemProduct, email string, username string, customPriceCents int, affiliateCode string) (string, int, error) {
 	if setting.CreemApiKey == "" {
-		return "", fmt.Errorf("Creem API key not configured")
+		return "", 0, fmt.Errorf("Creem API key not configured")
 	}
 
 	// 根据测试模式选择 API 端点
@@ -739,17 +770,18 @@ func genCreemLink(referenceId string, product *dto.CreemProduct, email string, u
 	if email != "" {
 		requestData.Customer = &dto.CreemCustomer{Email: email}
 	}
+	requestData.AffiliateCode = affiliateCode
 
 	// 序列化请求数据
 	jsonData, err := common.Marshal(requestData)
 	if err != nil {
-		return "", fmt.Errorf("failed to marshal request data: %v", err)
+		return "", 0, fmt.Errorf("failed to marshal request data: %v", err)
 	}
 
 	// 创建 HTTP 请求
 	req, err := http.NewRequest("POST", apiUrl, bytes.NewBuffer(jsonData))
 	if err != nil {
-		return "", fmt.Errorf("failed to create HTTP request: %v", err)
+		return "", 0, fmt.Errorf("failed to create HTTP request: %v", err)
 	}
 
 	// 设置请求头
@@ -764,33 +796,33 @@ func genCreemLink(referenceId string, product *dto.CreemProduct, email string, u
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("failed to send HTTP request: %v", err)
+		return "", 0, fmt.Errorf("failed to send HTTP request: %v", err)
 	}
 	defer resp.Body.Close()
 
 	// 读取响应
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return "", fmt.Errorf("failed to read response: %v", err)
+		return "", resp.StatusCode, fmt.Errorf("failed to read response: %v", err)
 	}
 
 	log.Printf("Creem API resp - status code: %d, resp: %s", resp.StatusCode, string(body))
 
 	// 检查响应状态
 	if resp.StatusCode/100 != 2 {
-		return "", fmt.Errorf("Creem API http status %d ", resp.StatusCode)
+		return "", resp.StatusCode, fmt.Errorf("Creem API http status %d ", resp.StatusCode)
 	}
 	// 解析响应
 	var checkoutResp dto.CreemCheckoutResponse
 	err = common.Unmarshal(body, &checkoutResp)
 	if err != nil {
-		return "", fmt.Errorf("failed to parse response: %v", err)
+		return "", resp.StatusCode, fmt.Errorf("failed to parse response: %v", err)
 	}
 
 	if checkoutResp.CheckoutUrl == "" {
-		return "", errors.New("Creem API resp no checkout url ")
+		return "", resp.StatusCode, errors.New("Creem API resp no checkout url ")
 	}
 
 	log.Printf("Creem payment link created - OrderNo: %s, PayLink: %s", referenceId, checkoutResp.CheckoutUrl)
-	return checkoutResp.CheckoutUrl, nil
+	return checkoutResp.CheckoutUrl, resp.StatusCode, nil
 }

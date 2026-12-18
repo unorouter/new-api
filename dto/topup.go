@@ -95,6 +95,9 @@ type CreemPayRequest struct {
 	// name a configured one-time product: Creem requires it, and its Quota
 	// scales the credit.
 	Amount float64 `json:"amount"`
+	// Creem affiliate code the site captured from an ?aff= link. Only used when
+	// the account has none stored yet.
+	AffiliateCode string `json:"affiliate_code"`
 }
 
 // AdminCompleteTopupRequest is the request body for POST /api/user/topup/complete.

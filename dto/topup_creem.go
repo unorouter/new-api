@@ -151,6 +151,9 @@ type CreemCheckoutRequest struct {
 	CustomPrice int               `json:"custom_price,omitempty"`
 	Customer    *CreemCustomer    `json:"customer,omitempty"`
 	Metadata    map[string]string `json:"metadata,omitempty"`
+	// AffiliateCode credits the checkout to a Creem affiliate. Creem answers 400
+	// for an unknown or inactive code.
+	AffiliateCode string `json:"affiliate_code,omitempty"`
 }
 
 type CreemCheckoutResponse struct {
