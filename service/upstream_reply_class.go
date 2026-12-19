@@ -36,6 +36,9 @@ var replyRules = []replyRule{
 	// A relay whose own supplier key ran dry: "Your quota is exhausted. API key
 	// status: exceeded ... USDT balance: -0.000959", served as the answer for 22h.
 	{markers: []string{"api key status: exceeded", "your quota is exhausted"}},
+	// The same relay family once its supplier subscription lapsed: "Your subscription
+	// has expired. API key status: expired", with the supplier account's name and quota.
+	{markers: []string{"api key status: expired", "your subscription has expired"}},
 }
 
 const cannedReplyMaxRunes = 600
