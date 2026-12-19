@@ -282,6 +282,10 @@ func (a *Adaptor) ConvertOpenAIRequest(c *gin.Context, info *relaycommon.RelayIn
 	if info.ChannelType != constant.ChannelTypeOpenAI && info.ChannelType != constant.ChannelTypeAzure {
 		request.StreamOptions = nil
 	}
+	// Gemini behind an OpenAI compatible endpoint answers 400 "Requests ending with a model turn are not supported".
+	if strings.Contains(strings.ToLower(info.UpstreamModelName), "gemini") {
+		request.Messages = claude.HandleUnsupportedAssistantPrefillOpenAI(request.Messages)
+	}
 	// Nested reasoning is an OpenRouter-compatible input dialect and needs
 	// projection even without a protocol conversion hop. Native top-level
 	// reasoning_effort stays untouched unless a modifier or conversion applies.
