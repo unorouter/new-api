@@ -829,15 +829,10 @@ func ShouldDisableChannel(err *types.NewAPIError) bool {
 	// only these is dead in that costume and gets pulled. Excluding it outright
 	// left a flapping lane serving 34 errors against 28 successes invisible to the
 	// guard, recoverable only by the scheduled autotest hours later.
-	// "User has been banned" from an upstream that runs new-api is ambiguous, and
-	// the wording is identical either way: it means one END USER of ours tripped
-	// their rules (channel healthy - banning it would let a single banned user walk
-	// the whole pool down), or OUR ACCOUNT there is banned (channel permanently
-	// dead). Only behaviour separates them, so fall through to the caller's
-	// failure-RATE guard instead of returning false here: a channel still serving
-	// others keeps its successes and survives the rate gate, while a dead account
-	// trips the zero-success floor. Excluding it outright left 3 reseller channels
-	// enabled on 4,289 errors and zero successes.
+	// "User has been banned" from an upstream that runs new-api is not excluded here:
+	// the upstream class pulls the lane at once and the scheduled retest returns one
+	// that only flapped. Excluding it outright left 3 reseller channels enabled on
+	// 4,289 errors and zero successes.
 	// A 403 reaching here is a channel-side fault in ~90% of production cases (a
 	// drained upstream wallet, a group the key cannot access, an expired trial, a
 	// plan that does not cover the model), and none of those clear on their own.

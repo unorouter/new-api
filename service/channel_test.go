@@ -342,6 +342,11 @@ func TestClassifyUpstreamError(t *testing.T) {
 		{"model gone from the upstream catalog", mk("model is no longer available on the router: no provider serves this model anymore", 404), UpstreamClass{Known: true, Failover: true, DisableNow: true}},
 		{"transport fault is a lane failure", mk("upstream failed: ECONNRESET: The socket connection was closed unexpectedly", 503), UpstreamClass{Known: true, Failover: true, Count: CountFailure, Cooldown: true}},
 		{"context over the limit in English", mk("This model's maximum context length is 262144 tokens.", 400), UpstreamClass{Known: true, Failover: true, Count: CountNone, ContextCap: true}},
+		{"our account banned at a new-api upstream", mk("User has been banned (request id: 20261220221316)", 403), UpstreamClass{Known: true, Failover: true, DisableNow: true}},
+		{"our account restricted for unusual activity", mk("We've detected unusual activity on your account. Access has been temporarily restricted. Please contact support if you need assistance.", 403), UpstreamClass{Known: true, Failover: true, DisableNow: true}},
+		{"our account deactivated", mk("Your account is not active, so this API key can't be used. If you signed up with a temporary or untrusted email address, please register again.", 403), UpstreamClass{Known: true, Failover: true, DisableNow: true}},
+		{"our key suspended for credit", mk("API key suspended due to insufficient credit. Register your payment method to continue.", 403), UpstreamClass{Known: true, Failover: true, DisableNow: true, OutOfCredit: true}},
+		{"a prompt that only mentions a ban stays generic", mk("input: the user has been banned from the forum", 400), UpstreamClass{}},
 	}
 	for _, tc := range cases {
 		assert.Equal(t, tc.want, ClassifyUpstreamError(tc.err), tc.name)
