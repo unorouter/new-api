@@ -304,6 +304,9 @@ var upstreamRules = []upstreamRule{
 	// and 502 in equal measure across 11 lanes, so the status defaults counted half
 	// of it against lanes that did nothing wrong. The prompt caused it, not the lane.
 	{markers: []string{"检测到该会话包含敏感信息"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone}, userMessage: "The provider's content filter closed this conversation. Rephrasing the last message usually clears it."},
+	// The gateway's own sentence for a stream the provider cut before its last chunk.
+	// Message only: the lane keeps the 5xx default reading.
+	{markers: []string{"the provider ended this reply before it finished"}, userMessage: "The provider ended this reply before it finished, so it was not charged. Send it again."},
 	{markers: []string{"does not support chat completions", "or is not supported for generatecontent", "model was not found. make sure you are using the correct endpoint"}, class: UpstreamClass{Known: true, Failover: false, Count: CountNone}, userMessage: "This model cannot be called from the chat completions endpoint."},
 
 	// One provider's own length cap, not the request's: duck.ai answers a 20k token chat with
