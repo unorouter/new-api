@@ -7,6 +7,7 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/go-fuego/fuego"
 )
@@ -55,10 +56,12 @@ func GetCheckinStatus(c fuego.ContextWithParams[dto.GetCheckinStatusParams]) (*d
 	}
 
 	return dto.Ok(dto.CheckinStatusData{
-		Enabled:  setting.Enabled,
-		MinQuota: setting.MinQuota,
-		MaxQuota: setting.MaxQuota,
-		Stats:    stats,
+		Enabled:        setting.Enabled,
+		MinQuota:       setting.MinQuota,
+		MaxQuota:       setting.MaxQuota,
+		RateLimitPct:   setting.RateLimitPct,
+		BoostExpiresAt: service.CheckinBoostExpiresAt(userId),
+		Stats:          stats,
 	})
 }
 
@@ -71,9 +74,33 @@ func DoCheckin(c fuego.ContextNoBody) (*dto.Response[dto.CheckinResultData], err
 
 	userId := dto.UserID(c)
 
+	if setting.RateLimitPct > 0 {
+		user, err := model.GetUserById(userId, false)
+		if err != nil || user == nil {
+			return dto.Fail[dto.CheckinResultData]("Check-in failed, please try again later")
+		}
+		if !service.FreeUserVerified(user.HasIdentity(), user.UsedQuota, user.Email) {
+			return dto.Fail[dto.CheckinResultData]("Link a Google, Discord or GitHub account in your settings to use the daily check-in")
+		}
+		if !common.RedisEnabled {
+			return dto.Fail[dto.CheckinResultData]("Check-in is unavailable right now")
+		}
+	}
+
 	checkin, err := model.UserCheckin(userId)
 	if err != nil {
 		return dto.Fail[dto.CheckinResultData](err.Error())
+	}
+	if setting.RateLimitPct > 0 {
+		if err := service.GrantCheckinBoost(userId, setting.RateLimitPct); err != nil {
+			return dto.Fail[dto.CheckinResultData]("Check-in failed, please try again later")
+		}
+		model.RecordLog(userId, model.LogTypeSystem, common.NewMessage("Daily check-in, free models {{pct}}% faster for 24 hours", map[string]any{"pct": setting.RateLimitPct}))
+		return dto.OkMsg("Check-in successful", dto.CheckinResultData{
+			CheckinDate:    checkin.CheckinDate,
+			RateLimitPct:   setting.RateLimitPct,
+			BoostExpiresAt: service.CheckinBoostExpiresAt(userId),
+		})
 	}
 	model.RecordLog(userId, model.LogTypeSystem, common.NewMessage("Daily check-in, received {{quota}}", map[string]any{"quota": logger.FormatQuota(checkin.QuotaAwarded)}))
 	return dto.OkMsg("Check-in successful", dto.CheckinResultData{

@@ -15,13 +15,18 @@ type CheckinStats struct {
 }
 
 type CheckinStatusData struct {
-	Enabled  bool         `json:"enabled"`
-	MinQuota int          `json:"min_quota"`
-	MaxQuota int          `json:"max_quota"`
-	Stats    CheckinStats `json:"stats"`
+	Enabled  bool `json:"enabled"`
+	MinQuota int  `json:"min_quota"`
+	MaxQuota int  `json:"max_quota"`
+	// RateLimitPct above 0 means a check-in speeds up free models instead of paying balance.
+	RateLimitPct   int          `json:"rate_limit_pct"`
+	BoostExpiresAt int64        `json:"boost_expires_at"`
+	Stats          CheckinStats `json:"stats"`
 }
 
 type CheckinResultData struct {
-	QuotaAwarded int    `json:"quota_awarded"`
-	CheckinDate  string `json:"checkin_date"`
+	QuotaAwarded   int    `json:"quota_awarded"`
+	CheckinDate    string `json:"checkin_date"`
+	RateLimitPct   int    `json:"rate_limit_pct"`
+	BoostExpiresAt int64  `json:"boost_expires_at"`
 }

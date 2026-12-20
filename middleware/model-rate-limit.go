@@ -193,6 +193,12 @@ const (
 	inMemoryCleanupHorizon = 24 * time.Hour
 )
 
+// freeWindowPct is the larger of the stored discount (server tag, subscription)
+// and a daily check-in boost.
+func freeWindowPct(c *gin.Context, userSetting types.UserSetting) int {
+	return max(userSetting.FreeRateLimitWindowPct, service.CheckinBoostPct(c.GetInt("id")))
+}
+
 // discountedDuration shortens a rate-limit window by pct percent, never below one
 // second. Out-of-band values are clamped, not rejected: this runs per request, so
 // a bad setting degrades to a sane window instead of failing the call.
@@ -225,9 +231,8 @@ func FreeModelLimitFor(c *gin.Context, modelName string) (int, int64) {
 		windowMinutes = setting.ModelRequestRateLimitDurationMinutes
 	}
 	duration := int64(windowMinutes * 60)
-	if userSetting, ok := common.GetContextKeyType[types.UserSetting](c, constant.ContextKeyUserSetting); ok {
-		duration = discountedDuration(duration, userSetting.FreeRateLimitWindowPct)
-	}
+	userSetting, _ := common.GetContextKeyType[types.UserSetting](c, constant.ContextKeyUserSetting)
+	duration = discountedDuration(duration, freeWindowPct(c, userSetting))
 	return successMaxCount, duration
 }
 
@@ -306,9 +311,7 @@ func reserveFreeModelSlot(c *gin.Context, limited string, userSetting types.User
 	// Per-user discount (the server-tag perk). Shortens the WAIT rather than
 	// raising the count, because most free models sit at 1 request per window
 	// and a percentage off 1 is still 1.
-	if hasUserSetting {
-		duration = discountedDuration(duration, userSetting.FreeRateLimitWindowPct)
-	}
+	duration = discountedDuration(duration, freeWindowPct(c, userSetting))
 	userId := strconv.Itoa(c.GetInt("id"))
 	slot = freeModelSlot{max: successMaxCount, duration: duration}
 	ok = true

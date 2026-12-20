@@ -7,6 +7,9 @@ type CheckinSetting struct {
 	Enabled  bool `json:"enabled"`   // 是否启用签到功能
 	MinQuota int  `json:"min_quota"` // 签到最小额度奖励
 	MaxQuota int  `json:"max_quota"` // 签到最大额度奖励
+	// Above 0 a check-in pays no balance and shortens the free model window by
+	// this percent for 24 hours instead, so account farms cannot harvest credit.
+	RateLimitPct int `json:"rate_limit_pct"`
 }
 
 // 默认配置

@@ -73,6 +73,9 @@ func UserCheckin(userId int) (*Checkin, error) {
 	if setting.MaxQuota > setting.MinQuota {
 		quotaAwarded = setting.MinQuota + rand.Intn(setting.MaxQuota-setting.MinQuota+1)
 	}
+	if setting.RateLimitPct > 0 {
+		quotaAwarded = 0
+	}
 
 	today := time.Now().Format("2006-01-02")
 	checkin := &Checkin{
@@ -80,6 +83,13 @@ func UserCheckin(userId int) (*Checkin, error) {
 		CheckinDate:  today,
 		QuotaAwarded: quotaAwarded,
 		CreatedAt:    time.Now().Unix(),
+	}
+
+	if quotaAwarded == 0 {
+		if err := DB.Create(checkin).Error; err != nil {
+			return nil, errors.New("Check-in failed, please try again later")
+		}
+		return checkin, nil
 	}
 
 	// 根据数据库类型选择不同的策略
