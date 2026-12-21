@@ -434,6 +434,8 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 	toolCallIndexByChoice := make(map[int]map[string]int)
 	nextToolCallIndexByChoice := make(map[int]int)
 	sawOutput := false
+	var replyText strings.Builder
+	var cannedErr *types.NewAPIError
 
 	usage, err := geminiStreamHandler(c, info, resp, func(data string, geminiResponse *dto.GeminiChatResponse) bool {
 		response, isStop := streamResponseGeminiChat2OpenAI(geminiResponse)
@@ -442,6 +444,9 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 			if len(delta.ToolCalls) > 0 || strings.TrimSpace(delta.GetContentString()) != "" ||
 				strings.TrimSpace(delta.GetReasoningContent()) != "" {
 				sawOutput = true
+			}
+			if replyText.Len() <= service.CannedReplyMaxBytes {
+				replyText.WriteString(delta.GetContentString())
 			}
 		}
 
@@ -534,7 +539,10 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 				logger.LogError(c, err.Error())
 			}
 		}
-		if hasUpstreamFinish && !finishEmitted {
+		if hasUpstreamFinish && !sawToolCall && cannedErr == nil {
+			cannedErr = service.CannedReplyError(replyText.String(), true)
+		}
+		if hasUpstreamFinish && !finishEmitted && cannedErr == nil {
 			if info.RelayFormat != types.RelayFormatClaude {
 				_ = handleStream(c, info, helper.GenerateStopResponse(id, createAt, info.UpstreamModelName, finishReason))
 				finishEmitted = true
@@ -545,6 +553,10 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 
 	if err != nil {
 		return usage, err
+	}
+	if cannedErr != nil {
+		openai.SendPendingThinkClose(c, info, id, createAt)
+		return usage, cannedErr
 	}
 
 	// Bytes are already committed, so this cannot fail over (mirrors the OpenAI
@@ -680,6 +692,12 @@ func GeminiChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.R
 			fmt.Errorf("%s (finishReason=%s)", openai.EmptyResponseMessage(filtered), reason),
 			types.ErrorCodeChannelEmptyResponse, http.StatusTooManyRequests,
 			openai.EmptyResponseOptions(info, filtered)...)
+	}
+	if imageCount == 0 && info.RelayFormat != types.RelayFormatGemini && len(fullTextResponse.Choices) > 0 &&
+		len(fullTextResponse.Choices[0].Message.ParseToolCalls()) == 0 {
+		if cannedErr := service.CannedReplyError(fullTextResponse.Choices[0].Message.StringContent(), false); cannedErr != nil {
+			return nil, cannedErr
+		}
 	}
 
 	switch info.RelayFormat {

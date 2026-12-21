@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -12,6 +13,9 @@ import (
 
 type replyRule struct {
 	markers []string
+	// refusal marks a notice about this prompt, not the lane: the lane stays in
+	// rotation and the error text is classified by upstreamRules.
+	refusal bool
 }
 
 // The counterpart of upstreamRules for answers that arrive as a clean 200: the
@@ -39,9 +43,17 @@ var replyRules = []replyRule{
 	// The same relay family once its supplier subscription lapsed: "Your subscription
 	// has expired. API key status: expired", with the supplier account's name and quota.
 	{markers: []string{"api key status: expired", "your subscription has expired"}},
+	// Google's prompt filter, written into the answer by an Antigravity relay and
+	// billed as 99 tokens (2026-12-21).
+	{markers: []string{promptFilterNotice}, refusal: true},
 }
 
+const promptFilterNotice = "the prompt contains sensitive words that violate google"
+
 const cannedReplyMaxRunes = 600
+
+// CannedReplyMaxBytes is how much of a stream a caller buffers to tell a short reply from a long one.
+const CannedReplyMaxBytes = cannedReplyMaxRunes * utf8.UTFMax
 
 // CannedReplyError is non-nil when a successful reply is a provider notice. A
 // committed reply is already on the client's screen and cannot fail over.
@@ -54,6 +66,13 @@ func CannedReplyError(reply string, committed bool) *types.NewAPIError {
 		for _, marker := range replyRules[i].markers {
 			if !strings.Contains(text, marker) {
 				continue
+			}
+			if replyRules[i].refusal {
+				opts := []types.NewAPIErrorOptions{types.ErrOptionWithSkipDisable()}
+				if committed {
+					opts = append(opts, types.ErrOptionWithSkipRetry())
+				}
+				return types.NewOpenAIError(errors.New(marker), types.ErrorCodeBadResponse, http.StatusBadRequest, opts...)
 			}
 			err := fmt.Errorf("a provider answered with its own notice instead of the model's reply (%q). It has left rotation and this request was not charged. Send it again", marker)
 			if committed {
