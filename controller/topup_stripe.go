@@ -457,31 +457,9 @@ func stripeTradeNo(sessionID string) string {
 	return fmt.Sprintf("stripe_%x", common.Sha256Raw([]byte(sessionID))[:16])
 }
 
-// stripeLegacyOrderWindow covers sessions opened before orders were keyed by
-// session. Stripe expires a Checkout Session after at most 24 hours.
-const stripeLegacyOrderWindow = 48 * time.Hour
-
-// stripeEventTradeNo is the order a Checkout Session event settles. An order
-// created before session keying is still found by its reference while one of
-// its sessions can be open.
 func stripeEventTradeNo(event stripe.Event) string {
 	sessionID, _ := event.Data.Object["id"].(string)
-	tradeNo := stripeTradeNo(sessionID)
-	if tradeNo == "" || model.GetTopUpByTradeNo(tradeNo) != nil || model.GetSubscriptionOrderByTradeNo(tradeNo) != nil {
-		return tradeNo
-	}
-	legacy := event.GetObjectValue("client_reference_id")
-	if !strings.HasPrefix(legacy, "ref_") && !strings.HasPrefix(legacy, "sub_ref_") {
-		return tradeNo
-	}
-	cutoff := time.Now().Add(-stripeLegacyOrderWindow).Unix()
-	if topUp := model.GetTopUpByTradeNo(legacy); topUp != nil && topUp.CreateTime >= cutoff {
-		return legacy
-	}
-	if order := model.GetSubscriptionOrderByTradeNo(legacy); order != nil && order.CreateTime >= cutoff {
-		return legacy
-	}
-	return tradeNo
+	return stripeTradeNo(sessionID)
 }
 
 // genStripeLink generates a Stripe Checkout session URL for payment.
