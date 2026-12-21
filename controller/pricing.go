@@ -2,6 +2,7 @@ package controller
 
 import (
 	"net/http"
+	"regexp"
 	"strconv"
 
 	"github.com/QuantumNous/new-api/common"
@@ -70,6 +71,17 @@ func filterPricingByUsableGroups(pricing []model.Pricing, usableGroup map[string
 	return filtered
 }
 
+// Relay price sites poll this endpoint anonymously and republish the descriptions.
+var laneSuffix = regexp.MustCompile(`\s+via\s+\S+`)
+
+func withoutLaneNames(groups map[string]string) map[string]string {
+	out := make(map[string]string, len(groups))
+	for k, v := range groups {
+		out[k] = laneSuffix.ReplaceAllString(v, "")
+	}
+	return out
+}
+
 func GetPricing(c fuego.ContextNoBody) (dto.PricingData, error) {
 	return pricingCached(c, "legacy", func() (dto.PricingData, error) {
 		pricing := model.GetPricing()
@@ -81,6 +93,10 @@ func GetPricing(c fuego.ContextNoBody) (dto.PricingData, error) {
 			if _, ok := usableGroup[group]; !ok {
 				delete(groupRatio, group)
 			}
+		}
+
+		if _, known := pricingCallerGroup(c); !known {
+			usableGroup = withoutLaneNames(usableGroup)
 		}
 
 		showOriginalPrice := operation_setting.ShowOriginalPriceEnabled
