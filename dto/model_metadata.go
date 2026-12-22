@@ -14,6 +14,11 @@ type ModelMetadata struct {
 	ReleaseTs   int64  `json:"releaseTs"`
 	ReleaseDate string `json:"releaseDate,omitempty"`
 
+	// The maker's own price in dollars per 1M tokens, for the strikethrough only.
+	// Absent means the billing base stands in for it.
+	ListInputPrice  float64 `json:"listInputPrice,omitempty"`
+	ListOutputPrice float64 `json:"listOutputPrice,omitempty"`
+
 	ContextWindow   int `json:"contextWindow,omitempty"`
 	MaxInputTokens  int `json:"maxInputTokens,omitempty"`
 	MaxOutputTokens int `json:"maxOutputTokens,omitempty"`

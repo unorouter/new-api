@@ -432,6 +432,14 @@ func newCatalogCtx(groupRatio map[string]float64) catalogCtx {
 	}
 }
 
+// strikethrough is the maker's price when ours is below it, else nil.
+func strikethrough(price, list float64) *float64 {
+	if price >= list {
+		return nil
+	}
+	return &list
+}
+
 // derived is the per-model facts three handlers each used to compute inline.
 type derived struct {
 	md         dto.ModelMetadata
@@ -459,7 +467,12 @@ func catalogRow(
 	md, modelType, chat, vendorName := d.md, d.modelType, d.chat, d.vendorName
 	icon := ctx.vendorByID[m.VendorID].Icon
 	groupRatio, showOriginal, rel := ctx.groupRatio, ctx.showOriginal, ctx.rel
+	isFree := modelIsFree(m, groupRatio)
 	price := catalogPricing(m, groupRatio, showOriginal)
+	if showOriginal && !isFree && !isFixedPriceQuota(m.QuotaType) && md.ListInputPrice > 0 && md.ListOutputPrice > 0 {
+		price.origInput = strikethrough(price.input, md.ListInputPrice)
+		price.origOutput = strikethrough(price.output, md.ListOutputPrice)
+	}
 	uptime, hasUptime := rel.uptime[m.ModelName]
 	success, hasSuccess := rel.success[m.ModelName]
 	latency, hasLatency := rel.latency[m.ModelName]
@@ -471,7 +484,7 @@ func catalogRow(
 		Type:                   modelType,
 		Tags:                   catalogTags(m.Tags),
 		ReleaseTs:              md.ReleaseTs,
-		IsFree:                 modelIsFree(m, groupRatio),
+		IsFree:                 isFree,
 		Online:                 m.Online,
 		Chat:                   chat,
 		InputPrice:             price.input,
