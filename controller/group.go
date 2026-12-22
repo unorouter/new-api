@@ -26,6 +26,9 @@ func GetUserGroups(c fuego.ContextNoBody) (*dto.Response[map[string]dto.UserGrou
 		userGroup, _ = model.GetUserGroup(userId, false)
 	}
 	userUsableGroups := service.GetUserUsableGroups(userGroup)
+	if dto.UserID(c) == 0 {
+		userUsableGroups = withoutLaneNames(userUsableGroups)
+	}
 	// A failed lookup must not hide every group, so an error leaves them all
 	// marked online: the picker degrades to its previous behaviour.
 	liveGroups, err := model.GroupsWithEnabledChannel()

@@ -259,6 +259,19 @@ func FreemiusWebhook(c *gin.Context) {
 	}
 }
 
+// recordFreemiusUnmatched feeds the refused checkout alert: money arrived that no
+// account was credited for, so someone has to look at it.
+func recordFreemiusUnmatched(c *gin.Context, event *dto.FreemiusWebhookEvent, email string, item string) {
+	model.RecordOperationAuditLog(0, 0, "Freemius payment matched no account", c.ClientIP(), "payment.checkout_refused", map[string]any{
+		"provider":       "freemius",
+		"reason":         "no_matching_account",
+		"request_id":     string(event.Objects.Payment.Id),
+		"amount_paid":    int(math.Round(event.Objects.Payment.Gross * 100)),
+		"product":        item,
+		"customer_email": email,
+	}, nil, nil, c)
+}
+
 func handleFreemiusPayment(c *gin.Context, event *dto.FreemiusWebhookEvent, rawBody string) {
 	ctx := c.Request.Context()
 	p := event.Objects.Payment
@@ -290,13 +303,9 @@ func handleFreemiusPayment(c *gin.Context, event *dto.FreemiusWebhookEvent, rawB
 		}
 		tradeNo, err := model.FindPendingTopUpByEmail(model.PaymentProviderFreemius, email, int64(amount))
 		if err != nil {
-			if tradeNo, err = model.FindSolePendingTopUp(model.PaymentProviderFreemius, int64(amount)); err == nil {
-				logger.LogInfo(ctx, fmt.Sprintf("Freemius top-up matched the only recent open order despite another email trade_no=%s payment_id=%s", tradeNo, p.Id))
-			}
-		}
-		if err != nil {
-			// Paid before an account or an order existed: credit the account holding
-			// the payer email, else keep the payment until one claims it.
+			// Paid before an account or an order existed, or under another email: credit the
+			// account holding the payer email, else keep the payment until one claims it.
+			// Never guess from who has an order open, anyone can keep one open.
 			stored, serr := model.RecordUnclaimedHostedTopUp(&model.TopUp{
 				Amount:            int64(amount),
 				Money:             float64(amount),
@@ -313,6 +322,7 @@ func handleFreemiusPayment(c *gin.Context, event *dto.FreemiusWebhookEvent, rawB
 				return
 			}
 			if cerr := claimFreemiusPayment(ctx, stored); cerr != nil {
+				recordFreemiusUnmatched(c, event, email, fmt.Sprintf("top-up $%d", amount))
 				common.SysLog(fmt.Sprintf("Freemius top-up payment matched no open order and is stored unclaimed trade_no=%s payment_id=%s amount=%d email=%s email_hash=%s reason=%q",
 					stored.TradeNo, p.Id, amount, common.MaskEmail(stored.PayerEmail), common.Sha1([]byte(stored.PayerEmail))[:12], cerr.Error()))
 			}
@@ -368,12 +378,8 @@ func handleFreemiusPayment(c *gin.Context, event *dto.FreemiusWebhookEvent, rawB
 
 		tradeNo, err := model.FindPendingSubscriptionOrderByEmail(model.PaymentProviderFreemius, email, planId)
 		if err != nil {
-			if tradeNo, err = model.FindSolePendingSubscriptionOrder(model.PaymentProviderFreemius, planId); err == nil {
-				logger.LogInfo(ctx, fmt.Sprintf("Freemius subscription matched the only recent open order despite another email trade_no=%s payment_id=%s", tradeNo, p.Id))
-			}
-		}
-		if err != nil {
 			logger.LogWarn(ctx, fmt.Sprintf("Freemius subscription payment matched no open order event_id=%s payment_id=%s plan_id=%d body=%q", event.Id, p.Id, planId, rawBody))
+			recordFreemiusUnmatched(c, event, email, fmt.Sprintf("subscription plan %d", planId))
 			c.Status(http.StatusOK)
 			return
 		}
@@ -477,6 +483,9 @@ func handleFreemiusReversal(c *gin.Context, event *dto.FreemiusWebhookEvent, raw
 			ProviderSubscriptionId: subKey,
 			Reason:                 reason,
 		})
+		if cerr := model.ReverseReferralCommissionByTradeNo(reference); cerr != nil {
+			logger.LogError(ctx, fmt.Sprintf("Freemius %s left the referral commission in place event_id=%s trade_no=%s error=%q", kind, event.Id, reference, cerr.Error()))
+		}
 		if terr != nil && !errors.Is(terr, model.ErrSubscriptionOrderNotFound) {
 			logger.LogError(ctx, fmt.Sprintf("Freemius %s subscription termination failed event_id=%s error=%q", kind, event.Id, terr.Error()))
 			c.AbortWithStatus(http.StatusInternalServerError)

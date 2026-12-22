@@ -830,10 +830,13 @@ func ReverseTopUp(in TopUpReversalInput) (TopUpReversalResult, error) {
 				return err
 			}
 			res.QuotaRemoved = int(quota)
-			return nil
+			return reverseReferralCommissionTx(tx, topUp, 1)
 		}
 		if topUp.Status == common.TopUpStatusRefunded || topUp.Status == common.TopUpStatusDisputed {
 			res.AlreadyDone = true
+			if in.Dispute {
+				return reverseReferralCommissionTx(tx, topUp, 1)
+			}
 			return nil
 		}
 		if topUp.Status != common.TopUpStatusSuccess {
@@ -844,7 +847,14 @@ func ReverseTopUp(in TopUpReversalInput) (TopUpReversalResult, error) {
 		if quota <= 0 {
 			// A subscription purchase carries its value in the plan, not in Amount: mark it
 			// and let the caller end the subscription instead of failing the webhook forever.
-			return tx.Model(&TopUp{}).Where("id = ?", topUp.Id).Update("status", status).Error
+			if err := tx.Model(&TopUp{}).Where("id = ?", topUp.Id).Update("status", status).Error; err != nil {
+				return err
+			}
+			share := 1.0
+			if !in.Dispute && in.PaidCents > 0 && in.ReversedCents > 0 && in.ReversedCents < in.PaidCents {
+				share = float64(in.ReversedCents) / float64(in.PaidCents)
+			}
+			return reverseReferralCommissionTx(tx, topUp, share)
 		}
 		if !in.Dispute && in.PaidCents > 0 && in.ReversedCents > 0 && in.ReversedCents < in.PaidCents {
 			quota = int64(math.Round(float64(credited) * float64(in.ReversedCents) / float64(in.PaidCents)))
@@ -865,7 +875,7 @@ func ReverseTopUp(in TopUpReversalInput) (TopUpReversalResult, error) {
 			return err
 		}
 		res.QuotaRemoved = int(quota)
-		return nil
+		return reverseReferralCommissionTx(tx, topUp, float64(quota)/float64(credited))
 	})
 	if err != nil {
 		return res, err

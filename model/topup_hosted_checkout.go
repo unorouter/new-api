@@ -59,57 +59,6 @@ func FindPendingSubscriptionOrderByEmail(provider string, email string, planId i
 	return order.TradeNo, nil
 }
 
-// A buyer paying with a PayPal or checkout account under another email arrives
-// unmatched; it is still theirs when one account alone opened that item lately.
-// The short window breaks a tie with someone else's checkout abandoned earlier.
-var hostedCheckoutSoleBuyerWindows = []int64{30 * 60, 5 * 60}
-
-// FindSolePendingTopUp returns the newest open top-up of this provider and amount
-// when every such order of the last 30, else the last 5 minutes belongs to one account.
-func FindSolePendingTopUp(provider string, amount int64) (string, error) {
-	for _, window := range hostedCheckoutSoleBuyerWindows {
-		var rows []TopUp
-		err := DB.Model(&TopUp{}).
-			Where("payment_provider = ? AND status = ? AND amount = ? AND create_time >= ? AND user_id > 0",
-				provider, common.TopUpStatusPending, amount, common.GetTimestamp()-window).
-			Order("id DESC").Select("trade_no, user_id").Find(&rows).Error
-		if err != nil || len(rows) == 0 {
-			return "", ErrTopUpNotFound
-		}
-		if soleBuyer(len(rows), func(i int) int { return rows[i].UserId }) {
-			return rows[0].TradeNo, nil
-		}
-	}
-	return "", ErrTopUpNotFound
-}
-
-func soleBuyer(n int, userAt func(int) int) bool {
-	for i := 1; i < n; i++ {
-		if userAt(i) != userAt(0) {
-			return false
-		}
-	}
-	return true
-}
-
-// FindSolePendingSubscriptionOrder is FindSolePendingTopUp for subscription orders.
-func FindSolePendingSubscriptionOrder(provider string, planId int) (string, error) {
-	for _, window := range hostedCheckoutSoleBuyerWindows {
-		var rows []SubscriptionOrder
-		err := DB.Model(&SubscriptionOrder{}).
-			Where("payment_provider = ? AND status = ? AND plan_id = ? AND create_time >= ?",
-				provider, common.TopUpStatusPending, planId, common.GetTimestamp()-window).
-			Order("id DESC").Select("trade_no, user_id").Find(&rows).Error
-		if err != nil || len(rows) == 0 {
-			return "", ErrSubscriptionOrderNotFound
-		}
-		if soleBuyer(len(rows), func(i int) int { return rows[i].UserId }) {
-			return rows[0].TradeNo, nil
-		}
-	}
-	return "", ErrSubscriptionOrderNotFound
-}
-
 // ProviderPaymentProcessed reports whether a provider payment id was already
 // applied to a top-up or a subscription order (webhook redelivery).
 func ProviderPaymentProcessed(providerPaymentId string) bool {
