@@ -348,6 +348,13 @@ func (c *ClaudeRequest) GetTokenCountMeta() *types.TokenCountMeta {
 						Source:   source,
 					})
 				}
+			case "document":
+				if media.Source != nil && media.Source.Type == "text" {
+					texts = append(texts, kitutil.Interface2String(media.Source.Data))
+				} else {
+					tokenCountMeta.Uncounted = true
+				}
+			case "thinking", "redacted_thinking":
 			case "tool_use":
 				if media.Name != "" {
 					texts = append(texts, media.Name)
@@ -377,6 +384,8 @@ func (c *ClaudeRequest) GetTokenCountMeta() *types.TokenCountMeta {
 						texts = append(texts, string(b))
 					}
 				}
+			default:
+				tokenCountMeta.Uncounted = true
 			}
 		}
 	}
@@ -401,6 +410,7 @@ func (c *ClaudeRequest) GetTokenCountMeta() *types.TokenCountMeta {
 			}
 		}
 		if webSearchTools != nil {
+			tokenCountMeta.Uncounted = true
 			for _, t := range webSearchTools {
 				tokenCountMeta.ToolsCount++
 				if t.Name != "" {
@@ -412,6 +422,13 @@ func (c *ClaudeRequest) GetTokenCountMeta() *types.TokenCountMeta {
 				}
 			}
 		}
+	}
+
+	if c.Prompt != "" {
+		texts = append(texts, c.Prompt)
+	}
+	if len(c.McpServers) > 0 || len(c.Container) > 0 {
+		tokenCountMeta.Uncounted = true
 	}
 
 	tokenCountMeta.CombineText = strings.Join(texts, "\n")

@@ -434,6 +434,7 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 	toolCallIndexByChoice := make(map[int]map[string]int)
 	nextToolCallIndexByChoice := make(map[int]int)
 	sawOutput := false
+	sawReasoning := false
 	var replyText strings.Builder
 	var cannedErr *types.NewAPIError
 
@@ -444,6 +445,9 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 			if len(delta.ToolCalls) > 0 || strings.TrimSpace(delta.GetContentString()) != "" ||
 				strings.TrimSpace(delta.GetReasoningContent()) != "" {
 				sawOutput = true
+			}
+			if strings.TrimSpace(delta.GetReasoningContent()) != "" {
+				sawReasoning = true
 			}
 			if replyText.Len() <= service.CannedReplyMaxBytes {
 				replyText.WriteString(delta.GetContentString())
@@ -540,7 +544,7 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 			}
 		}
 		if hasUpstreamFinish && !sawToolCall && cannedErr == nil {
-			cannedErr = service.CannedReplyError(replyText.String(), true)
+			cannedErr = service.CannedReplyError(info, replyText.String(), sawReasoning, true)
 		}
 		if hasUpstreamFinish && !finishEmitted && cannedErr == nil {
 			if info.RelayFormat != types.RelayFormatClaude {
@@ -695,7 +699,7 @@ func GeminiChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.R
 	}
 	if imageCount == 0 && info.RelayFormat != types.RelayFormatGemini && len(fullTextResponse.Choices) > 0 &&
 		len(fullTextResponse.Choices[0].Message.ParseToolCalls()) == 0 {
-		if cannedErr := service.CannedReplyError(fullTextResponse.Choices[0].Message.StringContent(), false); cannedErr != nil {
+		if cannedErr := service.CannedReplyError(info, fullTextResponse.Choices[0].Message.StringContent(), strings.TrimSpace(fullTextResponse.Choices[0].Message.GetReasoningContent()) != "", false); cannedErr != nil {
 			return nil, cannedErr
 		}
 	}

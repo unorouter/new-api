@@ -163,7 +163,7 @@ func OaiStreamToJsonHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *h
 	if len(orderedIndexes) > 0 {
 		first := choicesByIndex[orderedIndexes[0]]
 		if len(first.toolCallOrder) == 0 {
-			if cannedErr := service.CannedReplyError(first.content.String(), false); cannedErr != nil {
+			if cannedErr := service.CannedReplyError(info, first.content.String(), first.reasoningContent.Len() > 0, false); cannedErr != nil {
 				return nil, cannedErr
 			}
 		}
@@ -218,8 +218,10 @@ func OaiStreamToJsonHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *h
 		Usage:   *usage,
 	}
 
+	info.BufferedOutputBytes = 0
 	for _, idx := range orderedIndexes {
 		agg := choicesByIndex[idx]
+		info.BufferedOutputBytes += agg.content.Len() + agg.reasoningContent.Len()
 		msg := dto.Message{Role: agg.role}
 		if msg.Role == "" {
 			msg.Role = "assistant"

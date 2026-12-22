@@ -1,6 +1,7 @@
 package dto
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -251,6 +252,8 @@ func (r *GeneralOpenAIRequest) GetTokenCountMeta() *types.TokenCountMeta {
 					fileMeta = append(fileMeta, meta)
 				} else if m.Type == ContentTypeText {
 					texts = append(texts, m.Text)
+				} else {
+					tokenCountMeta.Uncounted = true
 				}
 			}
 		}
@@ -274,6 +277,9 @@ func (r *GeneralOpenAIRequest) GetTokenCountMeta() *types.TokenCountMeta {
 	}
 	for _, tool := range tools {
 		tokenCountMeta.ToolsCount++
+		if tool.Type != "" && tool.Type != "function" && tool.Type != CustomType {
+			tokenCountMeta.Uncounted = true
+		}
 		if len(tool.Custom) > 0 {
 			texts = append(texts, string(tool.Custom))
 			continue
@@ -290,6 +296,10 @@ func (r *GeneralOpenAIRequest) GetTokenCountMeta() *types.TokenCountMeta {
 			parameters, _ := kitutil.Marshal(tool.Function.Parameters)
 			texts = append(texts, string(parameters))
 		}
+	}
+	tokenCountMeta.Choices = lo.FromPtr(r.N)
+	if r.WebSearchOptions != nil || len(r.SearchParameters) > 0 {
+		tokenCountMeta.Uncounted = true
 	}
 	//toolTokens := CountTokenInput(countStr, request.Model)
 	//tkm += 8
@@ -1256,7 +1266,33 @@ func (r *OpenAIResponsesRequest) GetTokenCountMeta() *types.TokenCountMeta {
 		CombineText: strings.Join(texts, "\n"),
 		Files:       fileMeta,
 		MaxTokens:   int(lo.FromPtrOr(r.MaxOutputTokens, uint(0))),
+		Uncounted:   r.hasUncountedInput(),
 	}
+}
+
+// hasUncountedInput reports input this request only points at: earlier turns or
+// files stored upstream, and hosted tools whose results join the prompt.
+func (r *OpenAIResponsesRequest) hasUncountedInput() bool {
+	if r.PreviousResponseID != "" || len(r.Conversation) > 0 || len(r.Prompt) > 0 {
+		return true
+	}
+	for _, marker := range []string{`"file_id"`, `"file_data"`, `"item_reference"`} {
+		if bytes.Contains(r.Input, []byte(marker)) {
+			return true
+		}
+	}
+	var tools []struct {
+		Type string `json:"type"`
+	}
+	if len(r.Tools) > 0 && kitutil.Unmarshal(r.Tools, &tools) != nil {
+		return true
+	}
+	for _, tool := range tools {
+		if tool.Type != "" && tool.Type != "function" && tool.Type != CustomType && tool.Type != "namespace" {
+			return true
+		}
+	}
+	return false
 }
 
 // inputItemTexts is the prompt text ParseInput does not see: an agent

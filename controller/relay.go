@@ -460,7 +460,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 
 	relayInfo.SetEstimatePromptTokens(tokens)
-	relayInfo.SetRequestShape(meta)
+	relayInfo.SetRequestShape(meta, service.RequestBodyBytes(c, relayInfo))
 
 	freeAuto := common.GetContextKeyString(c, constant.ContextKeyFreeAutoServed) != ""
 	if freeAuto {

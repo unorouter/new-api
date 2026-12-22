@@ -25,6 +25,10 @@ type TokenCountMeta struct {
 	MessagesCount int         `json:"messages_count,omitempty"` // Number of messages in the request
 	Files         []*FileMeta `json:"files,omitempty"`          // List of files, each with type and content
 	MaxTokens     int         `json:"max_tokens,omitempty"`     // Maximum tokens allowed in the request
+	Choices       int         `json:"choices,omitempty"`        // Parallel answers requested, each up to MaxTokens
+	// Uncounted marks a prompt with parts CombineText and Files do not carry: stored
+	// files, earlier turns kept upstream, or results a hosted tool adds.
+	Uncounted bool `json:"uncounted,omitempty"`
 
 	ImagePriceRatio float64            `json:"image_ratio,omitempty"`    // Ratio for image size, if applicable
 	BillingRatios   map[string]float64 `json:"billing_ratios,omitempty"` // Validated request multipliers used by pre-consume billing

@@ -83,7 +83,24 @@ const (
 	promptInflationSlack  = 2000
 	// The most a channel override lifts a client's max_tokens (utim/rdx Claude lanes set 2000).
 	completionOverrideSlack = 4000
+	// Low estimate of the tokens behind delivered text, so it only ever raises the cap.
+	deliveredBytesPerToken = 4
 )
+
+// RequestBodyBytes is the size of the request as the client sent it, 0 when unknown.
+func RequestBodyBytes(c *gin.Context, info *relaycommon.RelayInfo) int64 {
+	if info != nil && info.BillingRequestInput != nil && len(info.BillingRequestInput.Body) > 0 {
+		return int64(len(info.BillingRequestInput.Body))
+	}
+	if c == nil || c.Request == nil || c.Request.Body == nil {
+		return 0
+	}
+	storage, err := common.GetBodyStorage(c)
+	if err != nil {
+		return 0
+	}
+	return storage.Size()
+}
 
 // capInflatedUsage bills our own count when an upstream reports more than the
 // request could have used: a text-only prompt far past our estimate, cache writes
@@ -123,8 +140,11 @@ func capInflatedUsage(info *relaycommon.RelayInfo, usage *dto.Usage) *dto.Usage 
 			capCacheWrites(&capped, kept)
 		}
 	}
-	// Headroom for channel overrides that raise max_tokens on the way upstream.
-	if limit := max(info.RequestMaxTokens*2, info.RequestMaxTokens+completionOverrideSlack); info.RequestMaxTokens > 0 && usage.CompletionTokens > limit {
+	// Headroom for channel overrides that raise max_tokens on the way upstream. Output
+	// the client received is real however small the limit it sent.
+	limit := max(info.RequestMaxTokens*2, info.RequestMaxTokens+completionOverrideSlack,
+		max(info.StreamedOutputBytes, info.BufferedOutputBytes)/deliveredBytesPerToken)
+	if info.RequestMaxTokens > 0 && usage.CompletionTokens > limit && !info.DropsOutputLimit() {
 		report.CompletionBilled, report.CompletionCapped = usage.CompletionTokens, limit
 		capped.CompletionTokens = limit
 		capped.CompletionTokenDetails.ReasoningTokens = min(capped.CompletionTokenDetails.ReasoningTokens, limit)

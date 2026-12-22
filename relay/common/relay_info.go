@@ -239,6 +239,8 @@ type RelayInfo struct {
 	// recorded only when the upstream reported its own usage: a seller that bills
 	// output it never sent shows as completion tokens far above these bytes.
 	StreamedOutputBytes int
+	// BufferedOutputBytes is the content and reasoning of a reply sent in one piece.
+	BufferedOutputBytes int
 
 	// The request's own shape, the ceiling an honest upstream's usage stays under:
 	// a text-only prompt cannot bill far past our count, nor output past max_tokens.
@@ -934,12 +936,47 @@ type UsageCap struct {
 	CacheWriteCapped int `json:"cache_write_capped,omitempty"`
 }
 
-func (info *RelayInfo) SetRequestShape(meta *types.TokenCountMeta) {
+// maxRequestChoices bounds the n a client can multiply its own output limit by.
+const maxRequestChoices = 128
+
+// SetRequestShape records what the usage cap may compare an upstream bill against.
+// bodyBytes is the size of the request the client sent, 0 when unknown.
+func (info *RelayInfo) SetRequestShape(meta *types.TokenCountMeta, bodyBytes int64) {
 	if info == nil || meta == nil {
 		return
 	}
-	info.RequestTextOnly = len(meta.Files) == 0
-	info.RequestMaxTokens = meta.MaxTokens
+	info.RequestTextOnly = len(meta.Files) == 0 && !meta.Uncounted && !bodyOutgrowsCount(meta, bodyBytes)
+	info.RequestMaxTokens = meta.MaxTokens * min(max(meta.Choices, 1), maxRequestChoices)
+}
+
+// bodyOutgrowsCount reports a request holding far more than the text we counted.
+// Our count is only an upper bound for the bill when it saw the whole prompt, and a
+// content type the counter does not know would otherwise be sold for nothing. JSON
+// escapes at most double ordinary text; the rest is the envelope.
+func bodyOutgrowsCount(meta *types.TokenCountMeta, bodyBytes int64) bool {
+	const envelope, perMessage = 8192, 64
+	return bodyBytes > int64(2*len(meta.CombineText)+perMessage*meta.MessagesCount+envelope)
+}
+
+// DropsOutputLimit reports a channel whose upstream never sees the client's output
+// limit, so the limit says nothing about what the upstream may bill.
+func (info *RelayInfo) DropsOutputLimit() bool {
+	if info == nil || info.ChannelMeta == nil {
+		return false
+	}
+	if info.ChannelType == constant.ChannelTypeCodex {
+		return true
+	}
+	operations, _ := info.ParamOverride["operations"].([]any)
+	for _, raw := range operations {
+		operation, _ := raw.(map[string]any)
+		mode, _ := operation["mode"].(string)
+		path, _ := operation["path"].(string)
+		if mode == "delete" && (strings.Contains(path, "max_") || strings.Contains(path, "maxOutput")) {
+			return true
+		}
+	}
+	return false
 }
 
 func (info *RelayInfo) GetEstimatePromptTokens() int {

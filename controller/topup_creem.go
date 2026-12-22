@@ -634,6 +634,13 @@ func handleCheckoutCompleted(c *gin.Context, event *dto.CreemWebhookEvent) {
 	// 获取引用ID（这是我们创建订单时传递的request_id）
 	referenceId := event.Object.RequestId
 	if referenceId == "" {
+		// A resubscribe made on Creem's side has no checkout of ours: subscription.paid
+		// credits it, and this event only repeats the same transaction.
+		if tx := event.Object.Order.Transaction; tx != "" && model.GetSubscriptionOrderByTradeNo(model.PaymentProviderCreem+"_renewal:"+tx) != nil {
+			logger.LogInfo(c.Request.Context(), fmt.Sprintf("Creem checkout already credited as a renewal event_id=%s order_id=%s transaction_id=%s", event.Id, event.Object.Order.Id, tx))
+			c.Status(http.StatusOK)
+			return
+		}
 		logger.LogWarn(c.Request.Context(), fmt.Sprintf("Creem webhook missing request_id event_id=%s order_id=%s", event.Id, event.Object.Order.Id))
 		recordCheckoutRefused(c, "missing_request_id", "", event)
 		c.AbortWithStatus(http.StatusBadRequest)

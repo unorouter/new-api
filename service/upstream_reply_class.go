@@ -1,12 +1,16 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
+	"github.com/QuantumNous/new-api/common"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 )
@@ -55,9 +59,55 @@ const cannedReplyMaxRunes = 600
 // CannedReplyMaxBytes is how much of a stream a caller buffers to tell a short reply from a long one.
 const CannedReplyMaxBytes = cannedReplyMaxRunes * utf8.UTFMax
 
+const (
+	// A user can make a model write any notice, so one account never proves a lane
+	// broken: that many different ones within the window do.
+	cannedReplyUsersToDisable = 3
+	cannedReplyLaneWindow     = 6 * time.Hour
+	// Unbilled notices one account gets in the window; a real lane notice moves the
+	// account to another lane long before that.
+	cannedReplyRefundsPerUser = 10
+	cannedReplyRefundWindow   = 24 * time.Hour
+)
+
+// requestCarries reports whether the client's own prompt holds the notice, which
+// makes the reply an answer to it.
+func requestCarries(info *relaycommon.RelayInfo, marker string) bool {
+	if info.Request == nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(info.Request.GetTokenCountMeta().CombineText), marker)
+}
+
+// A free request has nothing to refund, and every guest shares one account.
+func cannedReplyRefundAllowed(info *relaycommon.RelayInfo) bool {
+	if !common.RedisEnabled || info.PriceData.FreeModel {
+		return true
+	}
+	n, err := common.RedisIncrExpire(context.Background(), fmt.Sprintf("cannedReplyRefunds:user:%d", info.UserId), cannedReplyRefundWindow)
+	return err != nil || n <= cannedReplyRefundsPerUser
+}
+
+func cannedReplyConfirmed(channelId int, userId int) bool {
+	if !common.RedisEnabled {
+		return false
+	}
+	ctx := context.Background()
+	key := fmt.Sprintf("cannedReplyUsers:channel:%d", channelId)
+	if err := common.RDB.SAdd(ctx, key, userId).Err(); err != nil {
+		return false
+	}
+	if ttl, err := common.RDB.TTL(ctx, key).Result(); err == nil && ttl < 0 {
+		common.RDB.Expire(ctx, key, cannedReplyLaneWindow)
+	}
+	users, err := common.RDB.SCard(ctx, key).Result()
+	return err == nil && users >= cannedReplyUsersToDisable
+}
+
 // CannedReplyError is non-nil when a successful reply is a provider notice. A
-// committed reply is already on the client's screen and cannot fail over.
-func CannedReplyError(reply string, committed bool) *types.NewAPIError {
+// committed reply is already on the client's screen and cannot fail over. reasoned
+// marks a reply with reasoning in front of it: a notice has none, so the model wrote it.
+func CannedReplyError(info *relaycommon.RelayInfo, reply string, reasoned bool, committed bool) *types.NewAPIError {
 	text := strings.ToLower(strings.TrimSpace(reply))
 	if text == "" || utf8.RuneCountInString(text) > cannedReplyMaxRunes {
 		return nil
@@ -67,6 +117,9 @@ func CannedReplyError(reply string, committed bool) *types.NewAPIError {
 			if !strings.Contains(text, marker) {
 				continue
 			}
+			if !info.IsChannelTest && (reasoned || requestCarries(info, marker) || !cannedReplyRefundAllowed(info)) {
+				return nil
+			}
 			if replyRules[i].refusal {
 				opts := []types.NewAPIErrorOptions{types.ErrOptionWithSkipDisable()}
 				if committed {
@@ -74,11 +127,15 @@ func CannedReplyError(reply string, committed bool) *types.NewAPIError {
 				}
 				return types.NewOpenAIError(errors.New(marker), types.ErrorCodeBadResponse, http.StatusBadRequest, opts...)
 			}
-			err := fmt.Errorf("a provider answered with its own notice instead of the model's reply (%q). It has left rotation and this request was not charged. Send it again", marker)
-			if committed {
-				return types.NewOpenAIError(err, types.ErrorCodeChannelCannedReply, http.StatusTooManyRequests, types.ErrOptionWithSkipRetry())
+			err := fmt.Errorf("a provider answered with its own notice instead of the model's reply (%q). This request was not charged. Send it again", marker)
+			var opts []types.NewAPIErrorOptions
+			if !info.IsChannelTest && !cannedReplyConfirmed(info.ChannelId, info.UserId) {
+				opts = append(opts, types.ErrOptionWithSkipDisable())
 			}
-			return types.NewOpenAIError(err, types.ErrorCodeChannelCannedReply, http.StatusTooManyRequests)
+			if committed {
+				opts = append(opts, types.ErrOptionWithSkipRetry())
+			}
+			return types.NewOpenAIError(err, types.ErrorCodeChannelCannedReply, http.StatusTooManyRequests, opts...)
 		}
 	}
 	return nil

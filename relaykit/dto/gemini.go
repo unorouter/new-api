@@ -9,6 +9,7 @@ import (
 
 	kitutil "github.com/QuantumNous/new-api/relaykit/relayconvert/kitutil"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/samber/lo"
 )
 
 type GeminiChatRequest struct {
@@ -80,6 +81,7 @@ func (r *GeminiChatRequest) GetTokenCountMeta() *types.TokenCountMeta {
 		maxTokens = int(*r.GenerationConfig.MaxOutputTokens)
 	}
 
+	uncounted := r.CachedContent != ""
 	var inputTexts []string
 	if r.SystemInstructions != nil {
 		for _, part := range r.SystemInstructions.Parts {
@@ -97,6 +99,9 @@ func (r *GeminiChatRequest) GetTokenCountMeta() *types.TokenCountMeta {
 			if part.FunctionCall != nil {
 				args, _ := kitutil.Marshal(part.FunctionCall.Arguments)
 				inputTexts = append(inputTexts, part.FunctionCall.FunctionName, string(args))
+			}
+			if part.FileData != nil {
+				uncounted = true
 			}
 			mediaParts := []GeminiPart{part}
 			if part.FunctionResponse != nil {
@@ -158,6 +163,8 @@ func (r *GeminiChatRequest) GetTokenCountMeta() *types.TokenCountMeta {
 		CombineText: inputText,
 		Files:       files,
 		MaxTokens:   maxTokens,
+		Choices:     lo.FromPtr(r.GenerationConfig.CandidateCount),
+		Uncounted:   uncounted,
 	}
 }
 

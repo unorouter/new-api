@@ -582,8 +582,12 @@ func ClassifyUpstreamError(err *types.NewAPIError) UpstreamClass {
 		return UpstreamClass{Known: true, Failover: true, Count: CountNone, Cooldown: true}
 	}
 	// A provider notice served as the answer (replyRules): no retest prompt
-	// reproduces it reliably, so the lane leaves on the first one.
+	// reproduces it reliably, so the lane leaves once several users got one. Until
+	// then it is only passed over.
 	if err.GetErrorCode() == types.ErrorCodeChannelCannedReply {
+		if types.IsSkipDisableError(err) {
+			return UpstreamClass{Known: true, Failover: true, Count: CountNone, Cooldown: true}
+		}
 		return UpstreamClass{Known: true, Failover: true, DisableNow: true}
 	}
 	if err.GetErrorType() == types.ErrorTypeNewAPIError {

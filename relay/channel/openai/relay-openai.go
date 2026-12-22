@@ -70,6 +70,17 @@ func streamHadOutput(stats *StreamOutputStats, toolCount int) bool {
 	return stats.ReasoningChars > 0 && stats.FinishReason == constant.FinishReasonStop
 }
 
+// readerLeftMidReasoning reports a client that hung up after reasoning reached it.
+// The missing answer is its own doing: refunding that as an empty reply sold the
+// reasoning of every model for free.
+func readerLeftMidReasoning(info *relaycommon.RelayInfo, stats *StreamOutputStats, streamed bool) bool {
+	if !streamed || stats.ReasoningChars == 0 || info.StreamStatus == nil {
+		return false
+	}
+	return info.StreamStatus.EndReason == relaycommon.StreamEndReasonClientGone ||
+		info.StreamStatus.EndReason == relaycommon.StreamEndReasonPingFail
+}
+
 // clientCappedOutput reports whether the caller set its own output ceiling. A
 // reasoning-only reply cut by that ceiling is what they asked for: refunding it as
 // empty let a small max_tokens buy a model's reasoning for free.
@@ -428,6 +439,7 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	if info.RelayFormat == types.RelayFormatOpenAI && info.RelayMode != relayconstant.RelayModeCompletions &&
 		operation_setting.GetMonitorSetting().DisableOnEmptyResponse &&
 		!streamHadOutput(&outputStats, toolCount) &&
+		!readerLeftMidReasoning(info, &outputStats, streamingStarted) &&
 		!(clientCappedOutput(info) && outputStats.ReasoningChars > 0) {
 		contentFiltered := streamFinishedOnContentFilter(lastStreamData)
 		closeThinkForNextAttempt(c, info, lastStreamData)
@@ -489,7 +501,7 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 
 	var cannedErr *types.NewAPIError
 	if toolCount == 0 {
-		cannedErr = service.CannedReplyError(outputStats.Content.String(), true)
+		cannedErr = service.CannedReplyError(info, outputStats.Content.String(), outputStats.ReasoningChars > 0, true)
 	}
 	// An OpenAI stream must stay open for the controller to append the error
 	// event; after [DONE] the client keeps the canned text as an ordinary reply.
@@ -723,7 +735,9 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 		}
 	}
 
+	info.BufferedOutputBytes = 0
 	for _, choice := range simpleResponse.Choices {
+		info.BufferedOutputBytes += len(choice.Message.StringContent()) + len(choice.Message.GetReasoningContent())
 		for _, tc := range choice.Message.ParseToolCalls() {
 			info.CountBillableToolCall(dto.BuildInCallFunctionCall, tc.Function.Name)
 		}
@@ -748,7 +762,7 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 			emptyResponseOptions(info, contentFiltered)...)
 	}
 	if len(simpleResponse.Choices) > 0 && len(simpleResponse.Choices[0].Message.ParseToolCalls()) == 0 {
-		if cannedErr := service.CannedReplyError(simpleResponse.Choices[0].Message.StringContent(), false); cannedErr != nil {
+		if cannedErr := service.CannedReplyError(info, simpleResponse.Choices[0].Message.StringContent(), responseHasReasoning(&simpleResponse), false); cannedErr != nil {
 			return nil, cannedErr
 		}
 	}
