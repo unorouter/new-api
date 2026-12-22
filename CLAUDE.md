@@ -4,3 +4,4 @@ At the start of every session and every new task, before planning, coding, revie
 
 - If the task touches `web/`, also Read `web/AGENTS.md` before editing frontend files.
 - If the task touches billing as defined under **Billing rules (mandatory read gate)** in `AGENTS.md`, also Read `.agents/rules/billing.md` in full before planning or editing. Tasks outside that definition may skip it.
+- If the task changes what a route returns, first search `../unorouter/src`, `../unorouter-bot` and `../new-api-sync` for every reader of that field or route, and open the affected page in a real browser after the rollout. On 2026-12-22 lane names left the public group list and the site's key editor, which read them from there, went empty behind clean 200s.
