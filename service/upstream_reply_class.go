@@ -50,9 +50,14 @@ var replyRules = []replyRule{
 	// Google's prompt filter, written into the answer by an Antigravity relay and
 	// billed as 99 tokens (2026-12-21).
 	{markers: []string{promptFilterNotice}, refusal: true},
+	// Gemini's stock filter reply, served at 200 without reasoning and billed as 15 tokens (2026-12-23).
+	{markers: []string{geminiRefusalNotice}, refusal: true},
 }
 
-const promptFilterNotice = "the prompt contains sensitive words that violate google"
+const (
+	promptFilterNotice  = "the prompt contains sensitive words that violate google"
+	geminiRefusalNotice = "i'm just a language model and can't help with that"
+)
 
 const cannedReplyMaxRunes = 600
 
@@ -108,7 +113,7 @@ func cannedReplyConfirmed(channelId int, userId int) bool {
 // committed reply is already on the client's screen and cannot fail over. reasoned
 // marks a reply with reasoning in front of it: a notice has none, so the model wrote it.
 func CannedReplyError(info *relaycommon.RelayInfo, reply string, reasoned bool, committed bool) *types.NewAPIError {
-	text := strings.ToLower(strings.TrimSpace(reply))
+	text := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(reply)), "’", "'")
 	if text == "" || utf8.RuneCountInString(text) > cannedReplyMaxRunes {
 		return nil
 	}
