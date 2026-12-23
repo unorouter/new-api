@@ -748,6 +748,14 @@ var upstreamModerationMarkers = []string{
 	"系统检测到输入或生成内容可能包含不安全或敏感内容",
 }
 
+// Limits our own account carries at an aggregator, worded like moderation. Nothing
+// about the prompt is wrong: users were told their content was refused
+// while the key was not allowed to use the model at all (2026-12-22).
+var ownAccountLimitMarkers = []string{
+	"matching your guardrail restrictions and data policy",
+	"openrouter_guardrail_budget",
+}
+
 // PROD-ONLY (fork): IsUpstreamModerationError reports whether an upstream error is
 // that upstream's content-moderation reject. Used to failover to a sibling channel
 // AND to spare the channel from auto-disable (request-caused, not a channel fault).
@@ -763,6 +771,11 @@ func IsUpstreamModerationError(err *NewAPIError) bool {
 		return false
 	}
 	msg := strings.ToLower(err.Error())
+	for _, marker := range ownAccountLimitMarkers {
+		if strings.Contains(msg, marker) {
+			return false
+		}
+	}
 	for _, marker := range upstreamModerationMarkers {
 		if strings.Contains(msg, marker) {
 			return true

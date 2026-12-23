@@ -174,6 +174,10 @@ var upstreamRules = []upstreamRule{
 	// A relay running new-api answers this when none of its own channels serves the
 	// model for that group: the lane is empty, not refusing the request.
 	{markers: []string{"的可用渠道不存在", "的可用管道不存在", "无可用渠道", "no available channel for model"}, class: UpstreamClass{Known: true, Failover: true, Count: CountFailure, Cooldown: true}, userMessage: noCapacityMessage},
+	// An aggregator key that is not allowed the model or has spent its daily cap, and a
+	// pinned host that stopped selling it. Counted, not disabled at once: a caller's own
+	// provider preference can produce the last one on a healthy lane.
+	{markers: []string{"matching your guardrail restrictions and data policy", "openrouter_guardrail_budget", "no allowed providers are available for the selected model"}, class: UpstreamClass{Known: true, Failover: true, Count: CountFailure, Cooldown: true}, userMessage: "This provider is not available for that model right now. That is on us, not your prompt. Retry and another provider will pick it up."},
 	// A marketplace merchant that delisted the model: the pinned lane can never serve it again.
 	{markers: []string{"fixed_merchant_marketplace_listing_unavailable", "该商家未上架或未开放本次请求的模型能力"}, class: UpstreamClass{Known: true, Failover: true, DisableNow: true}, userMessage: "This provider no longer offers that model. Retry and another provider will pick it up."},
 	{markers: []string{"等待响应超时", "上游响应超时", "未接收到上游响应内容", "upstream failed: no completion within"}, class: UpstreamClass{Known: true, Failover: true, Count: CountFailure, Cooldown: true}, userMessage: "The provider took too long to answer. Retry and another provider will pick it up."},
