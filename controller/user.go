@@ -608,6 +608,7 @@ func Register(c fuego.ContextWithBody[dto.RegisterRequest]) (dto.MessageResponse
 	if req.CustomerType != "" {
 		cleanUser.SetCustomerType(req.CustomerType)
 	}
+	cleanUser.SetSignupOrigin(model.NewSignupOrigin(req.SignupSource, req.SignupLanding))
 	if err := cleanUser.Insert(inviterId); err != nil {
 		if errors.Is(err, model.ErrEmailAlreadyTaken) {
 			return dto.FailMsg("Email address is already in use")

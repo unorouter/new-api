@@ -14,6 +14,9 @@ type RegisterRequest struct {
 	TermsVersion string `json:"terms_version,omitempty" validate:"max=16"`
 	TermsLocale  string `json:"terms_locale,omitempty" validate:"max=16"`
 	TermsText    string `json:"terms_text,omitempty" validate:"max=20000"`
+	// The website or campaign that brought the visitor, and the first page they opened.
+	SignupSource  string `json:"signup_source,omitempty"`
+	SignupLanding string `json:"signup_landing,omitempty"`
 }
 
 // LoginRequest is the request body for POST /api/user/login.

@@ -45,17 +45,19 @@ type TopUpSearchParams struct {
 // ─── OAuth ──────────────────────────────────────────────────────────
 
 type GenerateOAuthCodeParams struct {
-	Provider     string `query:"provider" description:"OAuth provider name"`
-	Intent       string `query:"intent" description:"OAuth flow intent: login, bind or verify"`
-	Aff          string `query:"aff" description:"Affiliate code"`
-	RedirectURI  string `query:"redirect_uri" description:"URL to redirect to after OAuth login (must match allowed origins)"`
-	Action       string `query:"action" description:"Set to 'bind' to link OAuth provider to existing account (requires Authorization header)"`
-	CustomerType string `query:"customer_type" description:"Declared customer type for an account created by this login: consumer or business"`
-	Scope        string `query:"scope" description:"Step-up scope a verify intent proves (requires Authorization header)"`
-	Context      string `query:"context" description:"JSON object with the step-up context, for scopes that bind one"`
-	TermsVersion string `query:"terms_version" description:"Terms of use version the signup page showed (YYYY-MM-DD), recorded as accepted on an account this login creates"`
-	TermsLocale  string `query:"terms_locale" description:"Locale of the terms notice shown"`
-	TermsText    string `query:"terms_text" description:"The terms notice exactly as shown"`
+	Provider      string `query:"provider" description:"OAuth provider name"`
+	Intent        string `query:"intent" description:"OAuth flow intent: login, bind or verify"`
+	Aff           string `query:"aff" description:"Affiliate code"`
+	RedirectURI   string `query:"redirect_uri" description:"URL to redirect to after OAuth login (must match allowed origins)"`
+	Action        string `query:"action" description:"Set to 'bind' to link OAuth provider to existing account (requires Authorization header)"`
+	CustomerType  string `query:"customer_type" description:"Declared customer type for an account created by this login: consumer or business"`
+	Scope         string `query:"scope" description:"Step-up scope a verify intent proves (requires Authorization header)"`
+	Context       string `query:"context" description:"JSON object with the step-up context, for scopes that bind one"`
+	TermsVersion  string `query:"terms_version" description:"Terms of use version the signup page showed (YYYY-MM-DD), recorded as accepted on an account this login creates"`
+	TermsLocale   string `query:"terms_locale" description:"Locale of the terms notice shown"`
+	TermsText     string `query:"terms_text" description:"The terms notice exactly as shown"`
+	SignupSource  string `query:"signup_source" description:"Website or campaign that brought the visitor, stored on an account this login creates"`
+	SignupLanding string `query:"signup_landing" description:"Path of the first page the visitor opened, stored on an account this login creates"`
 }
 
 type WeChatBindParams struct {

@@ -32,15 +32,17 @@ type oauthStateRequest struct {
 	// Only for a login that may create the account; ignored for existing users.
 	CustomerType string `json:"customer_type,omitempty"`
 	// The terms notice the signup page showed, recorded on an account this login creates.
-	Terms   model.TermsShown `json:"terms"`
-	Scope   string           `json:"scope,omitempty"`
-	Context json.RawMessage  `json:"context,omitempty"`
+	Terms   model.TermsShown   `json:"terms"`
+	Origin  model.SignupOrigin `json:"origin"`
+	Scope   string             `json:"scope,omitempty"`
+	Context json.RawMessage    `json:"context,omitempty"`
 }
 
 type oauthFlowPayload struct {
 	AffiliateCode   string                         `json:"affiliate_code,omitempty"`
 	CustomerType    string                         `json:"customer_type,omitempty"`
 	Terms           model.TermsShown               `json:"terms"`
+	Origin          model.SignupOrigin             `json:"origin"`
 	Verification    *service.OAuthVerificationFlow `json:"verification,omitempty"`
 	Telegram        *oauth.TelegramOAuthFlow       `json:"telegram,omitempty"`
 	SessionIdentity *service.AuthIdentity          `json:"session_identity,omitempty"`
@@ -97,6 +99,7 @@ func GenerateOAuthCodeQuery(c fuego.ContextWithParams[dto.GenerateOAuthCodeParam
 	}
 	request := oauthStateRequest{Provider: p.Provider, Intent: intent, Aff: p.Aff, CustomerType: p.CustomerType, Scope: strings.TrimSpace(p.Scope)}
 	request.Terms = model.TermsShown{Version: strings.TrimSpace(p.TermsVersion), Locale: strings.TrimSpace(p.TermsLocale), Text: strings.TrimSpace(p.TermsText)}
+	request.Origin = model.NewSignupOrigin(p.SignupSource, p.SignupLanding)
 	if p.Context != "" {
 		request.Context = json.RawMessage(p.Context)
 	}
@@ -129,7 +132,7 @@ func generateOAuthState(c *gin.Context, request oauthStateRequest, redirectURI s
 
 	userID := 0
 	sessionID := ""
-	flowPayload := oauthFlowPayload{AffiliateCode: request.Aff, CustomerType: request.CustomerType, Terms: request.Terms, RedirectURI: redirectURI}
+	flowPayload := oauthFlowPayload{AffiliateCode: request.Aff, CustomerType: request.CustomerType, Terms: request.Terms, Origin: model.NewSignupOrigin(request.Origin.Source, request.Origin.Landing), RedirectURI: redirectURI}
 	bindingStarted := false
 	if request.Provider == "telegram" {
 		telegramFlow, err := oauth.NewTelegramOAuthFlow()
@@ -452,7 +455,7 @@ func handleOAuthLogin(c *gin.Context, provider oauth.Provider, oauthUser *oauth.
 		writeSecurityOperationError(c, err)
 		return
 	}
-	user, migration, err := findOrCreateOAuthUser(c, provider, oauthUser, token, payload.AffiliateCode, payload.CustomerType, payload.Terms)
+	user, migration, err := findOrCreateOAuthUser(c, provider, oauthUser, token, payload.AffiliateCode, payload.CustomerType, payload.Terms, payload.Origin)
 	if err != nil {
 		var msg string
 		switch err.(type) {
@@ -628,7 +631,7 @@ func gitHubAccountTooNew(oauthUser *oauth.OAuthUser) bool {
 // findOrCreateOAuthUser finds the existing user or creates a new one. For a
 // legacy GitHub binding that still waits for the login verification, it also
 // returns the rewrite to carry into the challenge.
-func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *oauth.OAuthUser, token *oauth.OAuthToken, affiliateCode string, customerType string, terms model.TermsShown) (*model.User, *service.LegacyGitHubMigration, error) {
+func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *oauth.OAuthUser, token *oauth.OAuthToken, affiliateCode string, customerType string, terms model.TermsShown, origin model.SignupOrigin) (*model.User, *service.LegacyGitHubMigration, error) {
 	user := &model.User{}
 	if provider.ProviderUserIDColumn() == "telegram_id" {
 		err := provider.FillUserByProviderID(user, oauthUser.ProviderUserID)
@@ -762,6 +765,8 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 	if model.IsValidCustomerType(customerType) {
 		user.SetCustomerType(customerType)
 	}
+
+	user.SetSignupOrigin(origin)
 
 	// Handle affiliate code
 	inviterId := 0

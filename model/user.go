@@ -130,6 +130,8 @@ type User struct {
 	// account predates the question or has not answered it yet.
 	CustomerType     string                     `json:"customer_type" gorm:"type:varchar(16);default:'';column:customer_type"`
 	CustomerTypeAt   int64                      `json:"customer_type_at" gorm:"type:bigint;default:0;column:customer_type_at"`
+	SignupSource     string                     `json:"-" gorm:"type:varchar(96);default:'';column:signup_source"`
+	SignupLanding    string                     `json:"-" gorm:"type:varchar(128);default:'';column:signup_landing"`
 	AdminPermissions map[string]map[string]bool `json:"admin_permissions,omitempty" gorm:"-:all"`
 }
 
@@ -1212,6 +1214,8 @@ func (user *User) UpdateWithTx(tx *gorm.DB, updatePassword bool) error {
 		// Only the user's own declaration writes these, never a round-tripped admin save.
 		"customer_type",
 		"customer_type_at",
+		"signup_source",
+		"signup_landing",
 		"quota",
 		"used_quota",
 		"request_count",

@@ -442,6 +442,8 @@ func migrateDB() error {
 	ensureColumn("subscription_orders", &SubscriptionOrder{}, "provider_payment_id", "varchar(64) NOT NULL DEFAULT ''")
 	ensureColumn("user_subscriptions", &UserSubscription{}, "provider_subscription_id", "varchar(64) NOT NULL DEFAULT ''")
 	ensureColumn("users", &User{}, "register_ip_hash", "varchar(64) NULL")
+	ensureColumn("users", &User{}, "signup_source", "varchar(96) DEFAULT ''")
+	ensureColumn("users", &User{}, "signup_landing", "varchar(128) DEFAULT ''")
 	ensureColumn("free_consents", &FreeConsent{}, "providers", "text NULL")
 	ensureColumn("free_consents", &FreeConsent{}, "countries", "text NULL")
 	backfillModelStatusLastUp()
