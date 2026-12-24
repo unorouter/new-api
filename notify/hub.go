@@ -1,6 +1,8 @@
 package notify
 
 import (
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -160,6 +162,29 @@ func (h *hub) broadcast(payload []byte, topics []string) {
 	}
 }
 
+func eventFrame(evt Event) ([]byte, error) {
+	return common.Marshal(map[string]any{"op": "event", "event": evt})
+}
+
+// broadcastDigest sends every connection its own part of a digest.
+func (h *hub) broadcastDigest(evt Event) {
+	h.mu.RLock()
+	conns := slices.Collect(maps.Keys(h.conns))
+	h.mu.RUnlock()
+	for _, c := range conns {
+		for _, part := range evt.EventsFor(c.matches) {
+			frame, err := eventFrame(part)
+			if err != nil {
+				continue
+			}
+			if !c.trySend(frame) {
+				go h.unregister(c)
+				break
+			}
+		}
+	}
+}
+
 // StartHub subscribes this replica to the Redis event channel and fans
 // events out to local WS connections. Safe to call on every replica.
 func StartHub() {
@@ -167,7 +192,11 @@ func StartHub() {
 		return
 	}
 	StartEventSubscriber(func(evt Event) {
-		frame, err := common.Marshal(map[string]interface{}{"op": "event", "event": evt})
+		if len(evt.Data.Collapsed) > 0 {
+			globalHub.broadcastDigest(evt)
+			return
+		}
+		frame, err := eventFrame(evt)
 		if err != nil {
 			return
 		}

@@ -123,12 +123,16 @@ func webPushText(evt notify.Event) (string, string) {
 	return common.NewMessage(text[0], args).Error(), common.NewMessage(text[1], args).Error()
 }
 
-func webPushURL(evt notify.Event) string {
-	// Digests have no single model: land on the catalog instead of "?model=".
-	if evt.Data.Model == "" {
-		return "https://unorouter.com/en/models"
+func webPushURL(evt notify.Event, locale string) string {
+	if locale == "" {
+		locale = "en"
 	}
-	return "https://unorouter.com/en/models?model=" + url.QueryEscape(evt.Data.Model)
+	catalog := "https://unorouter.com/" + url.PathEscape(locale) + "/models"
+	// A digest names no single model and a removed one has no page.
+	if evt.Data.Model == "" || evt.Type == notify.EventModelRemoved {
+		return catalog
+	}
+	return catalog + "/" + url.PathEscape(evt.Data.Model)
 }
 
 func sendWebPushEvent(evt notify.Event) {
@@ -140,66 +144,44 @@ func sendWebPushEvent(evt notify.Event) {
 		return
 	}
 
-	topicSet := make(map[string]struct{}, len(evt.Topics))
-	for _, t := range evt.Topics {
-		topicSet[t] = struct{}{}
+	type job struct {
+		evt notify.Event
+		sub model.PushSubscription
 	}
-
-	targets := make([]model.PushSubscription, 0)
+	var pending []job
+	targets := 0
 	for _, sub := range subs {
 		var topics []string
 		if err := common.UnmarshalJsonStr(sub.Topics, &topics); err != nil {
 			continue
 		}
-		matched := false
-		for _, t := range topics {
-			if _, ok := topicSet[t]; ok {
-				matched = true
-				break
-			}
-			if strings.Contains(t, "*") {
-				for _, et := range evt.Topics {
-					if notify.TopicMatches(t, et) {
-						matched = true
-						break
-					}
-				}
-				if matched {
-					break
-				}
-			}
-		}
-		if !matched {
-			continue
-		}
+		events := evt.EventsFor(func(eventTopics []string) bool {
+			return notify.AnyTopicMatches(topics, eventTopics)
+		})
 		// Presence gate: device has a live WS tab, it gets the in-app toast.
-		if notify.IsPresent(sub.EndpointHash) {
+		if len(events) == 0 || notify.IsPresent(sub.EndpointHash) {
 			continue
 		}
-		targets = append(targets, sub)
+		targets++
+		for _, part := range events {
+			pending = append(pending, job{evt: part, sub: sub})
+		}
 	}
-	if len(targets) == 0 {
+	if len(pending) == 0 {
 		return
 	}
 
-	urgency := webpush.UrgencyNormal
-	if evt.Type == notify.EventModelOnline || evt.Type == notify.EventModelAdded {
-		urgency = webpush.UrgencyHigh
-	}
-
-	jobs := make(chan model.PushSubscription)
+	jobs := make(chan job)
 	var wg sync.WaitGroup
-	for i := 0; i < webPushWorkerCount; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for sub := range jobs {
-				sendWebPushToSub(evt, sub, urgency)
+	for range webPushWorkerCount {
+		wg.Go(func() {
+			for j := range jobs {
+				sendWebPushToSub(j.evt, j.sub)
 			}
-		}()
+		})
 	}
-	for _, sub := range targets {
-		jobs <- sub
+	for _, j := range pending {
+		jobs <- j
 	}
 	close(jobs)
 	wg.Wait()
@@ -207,10 +189,14 @@ func sendWebPushEvent(evt notify.Event) {
 	if evt.Type == notify.EventModelBulkChange {
 		subject = fmt.Sprintf("%d models (%s)", evt.Data.BulkCount, evt.Data.BulkEvent)
 	}
-	common.SysLog(fmt.Sprintf("notify: web push %s for %s sent to %d subscriptions", evt.Type, subject, len(targets)))
+	common.SysLog(fmt.Sprintf("notify: web push %s for %s sent to %d subscriptions", evt.Type, subject, targets))
 }
 
-func sendWebPushToSub(evt notify.Event, sub model.PushSubscription, urgency webpush.Urgency) {
+func sendWebPushToSub(evt notify.Event, sub model.PushSubscription) {
+	urgency := webpush.UrgencyNormal
+	if evt.Type == notify.EventModelOnline || evt.Type == notify.EventModelAdded {
+		urgency = webpush.UrgencyHigh
+	}
 	// rows stored before the endpoint allowlist existed are dropped, never dialed
 	if !notify.ValidWebPushEndpoint(sub.Endpoint) {
 		_ = model.DeletePushSubscriptionByEndpointHash(sub.EndpointHash)
@@ -220,7 +206,7 @@ func sendWebPushToSub(evt notify.Event, sub model.PushSubscription, urgency webp
 	payload, err := common.Marshal(map[string]interface{}{
 		"title": title,
 		"body":  body,
-		"url":   webPushURL(evt),
+		"url":   webPushURL(evt, sub.Locale),
 		"event": evt,
 	})
 	if err != nil {

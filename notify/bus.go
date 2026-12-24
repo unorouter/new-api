@@ -5,7 +5,6 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"fmt"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -65,7 +64,7 @@ func Publish(evt *Event) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	sum := sha1.Sum([]byte(evt.Type + "|" + evt.Data.Model + "|" + fmt.Sprintf("%v|%v", evt.Data.Online, evt.Data.CheapestRatio)))
+	sum := sha1.Sum([]byte(evt.Type + "|" + evt.Data.Model + "|" + fmt.Sprintf("%v|%v|%s|%d|%v", evt.Data.Online, evt.Data.CheapestRatio, evt.Data.BulkEvent, evt.Data.BulkCount, evt.Data.Models)))
 	dedupKey := redisPubDedupPfx + hex.EncodeToString(sum[:])
 	ok, err := common.RDB.SetNX(ctx, dedupKey, 1, 5*time.Minute).Result()
 	if err != nil {
@@ -195,14 +194,8 @@ func RecentEvents(sinceTs int64, topics []string) []Event {
 	if err != nil {
 		return nil
 	}
-	want := make(map[string]struct{}, len(topics))
-	wildcards := make([]string, 0)
-	for _, t := range topics {
-		if strings.Contains(t, "*") {
-			wildcards = append(wildcards, t)
-		} else {
-			want[t] = struct{}{}
-		}
+	matches := func(eventTopics []string) bool {
+		return len(topics) == 0 || AnyTopicMatches(topics, eventTopics)
 	}
 	out := make([]Event, 0, len(raw))
 	for _, item := range raw {
@@ -213,30 +206,7 @@ func RecentEvents(sinceTs int64, topics []string) []Event {
 		if evt.Ts < sinceTs {
 			continue
 		}
-		if len(want) > 0 || len(wildcards) > 0 {
-			matched := false
-			for _, t := range evt.Topics {
-				if _, ok := want[t]; ok {
-					matched = true
-					break
-				}
-			}
-			for _, w := range wildcards {
-				if matched {
-					break
-				}
-				for _, t := range evt.Topics {
-					if TopicMatches(w, t) {
-						matched = true
-						break
-					}
-				}
-			}
-			if !matched {
-				continue
-			}
-		}
-		out = append(out, evt)
+		out = append(out, evt.EventsFor(matches)...)
 	}
 	return out
 }

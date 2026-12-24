@@ -2,6 +2,7 @@ package notify
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -46,6 +47,9 @@ type EventData struct {
 	BulkCount int      `json:"bulk_count,omitempty"`
 	BulkFree  int      `json:"bulk_free,omitempty"`
 	Models    []string `json:"models,omitempty"`
+	// Every collapsed event, between replicas only. EventsFor consumes it, so
+	// it never reaches a client.
+	Collapsed []EventData `json:"collapsed,omitempty"`
 }
 
 var topicRe = regexp.MustCompile(`^[A-Za-z0-9:._/\-*]{1,160}$`)
@@ -76,6 +80,16 @@ func TopicMatches(sub string, topic string) bool {
 		strings.HasSuffix(topic, suffix)
 }
 
+// AnyTopicMatches reports whether one of the subscriptions covers one of the
+// event's topics.
+func AnyTopicMatches(subs []string, topics []string) bool {
+	return slices.ContainsFunc(subs, func(sub string) bool {
+		return slices.ContainsFunc(topics, func(topic string) bool {
+			return TopicMatches(sub, topic)
+		})
+	})
+}
+
 // SanitizeTopics filters invalid entries and caps the list at max.
 func SanitizeTopics(topics []string, max int) []string {
 	out := make([]string, 0, len(topics))
@@ -104,10 +118,69 @@ func IsFreeModel(model string) bool {
 	return strings.HasSuffix(strings.ToLower(model), ":free")
 }
 
+// bulkSampleSize caps the models a digest names: the payload also goes out as a
+// web push, which has a hard size limit.
+const bulkSampleSize = 5
+
+// BulkData is the payload of a digest over list.
+func BulkData(eventType string, list []EventData) EventData {
+	models := make([]string, 0, len(list))
+	freeCount := 0
+	for _, d := range list {
+		models = append(models, d.Model)
+		if d.Free {
+			freeCount++
+		}
+	}
+	slices.Sort(models)
+	return EventData{
+		BulkEvent: eventType,
+		BulkCount: len(list),
+		BulkFree:  freeCount,
+		Models:    models[:min(len(models), bulkSampleSize)],
+		Free:      freeCount == len(list),
+	}
+}
+
+// EventsFor returns what one watcher receives of e. A digest goes to the
+// catalog-wide feeds, and whoever watches single models gets those models'
+// events, or a digest of just these when a wildcard covers a whole burst.
+func (e Event) EventsFor(matches func(topics []string) bool) []Event {
+	collapsed := e.Data.Collapsed
+	e.Data.Collapsed = nil
+	var out []Event
+	if matches(e.Topics) {
+		out = append(out, e)
+	}
+	var watched []EventData
+	for _, d := range collapsed {
+		if matches([]string{ModelTopic(d.Model)}) {
+			watched = append(watched, d)
+		}
+	}
+	if len(watched) >= BurstThreshold() {
+		if len(out) == 0 {
+			digest := e
+			digest.Data = BulkData(e.Data.BulkEvent, watched)
+			out = append(out, digest)
+		}
+		return out
+	}
+	for _, d := range watched {
+		out = append(out, Event{
+			Id:     e.Id + "-" + d.Model,
+			Type:   e.Data.BulkEvent,
+			Ts:     e.Ts,
+			Topics: TopicsFor(d.Model, e.Data.BulkEvent),
+			Data:   d,
+		})
+	}
+	return out
+}
+
 // BulkTopicsFor is the topic set for a collapsed digest. A digest covers many
 // models, so it carries no per-model topic: it lands on the catalog-wide feeds
-// only. A watcher of one specific model still gets that model's own event,
-// because the collapse only ever replaces events beyond the burst threshold.
+// only. EventsFor serves the watchers of single models.
 func BulkTopicsFor(eventType string, anyFree bool) []string {
 	topics := []string{TopicAllModels}
 	if anyFree {

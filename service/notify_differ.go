@@ -3,7 +3,6 @@ package service
 import (
 	"fmt"
 	"math"
-	"sort"
 	"strings"
 	"time"
 
@@ -167,37 +166,18 @@ func publishEvent(evt *notify.Event) {
 	}
 }
 
-// notifyMakeBulkEvent builds the digest envelope. Models are sorted so the
-// sample is stable, and only a handful ride along (the payload also goes out as
-// a web push, which has a hard size limit).
+// notifyMakeBulkEvent builds the digest envelope with every collapsed event on
+// board, so each replica can still serve the watchers of single models.
 func notifyMakeBulkEvent(eventType string, list []notify.EventData) *notify.Event {
-	const sampleSize = 5
-	models := make([]string, 0, len(list))
-	freeCount := 0
-	for _, d := range list {
-		models = append(models, d.Model)
-		if d.Free {
-			freeCount++
-		}
-	}
-	sort.Strings(models)
-	sample := models
-	if len(sample) > sampleSize {
-		sample = sample[:sampleSize]
-	}
 	now := time.Now().Unix()
+	data := notify.BulkData(eventType, list)
+	data.Collapsed = list
 	return &notify.Event{
 		Id:     fmt.Sprintf("%d-%s", now, common.GetRandomString(8)),
 		Type:   notify.EventModelBulkChange,
 		Ts:     now,
-		Topics: notify.BulkTopicsFor(eventType, freeCount > 0),
-		Data: notify.EventData{
-			BulkEvent: eventType,
-			BulkCount: len(list),
-			BulkFree:  freeCount,
-			Models:    sample,
-			Free:      freeCount == len(list),
-		},
+		Topics: notify.BulkTopicsFor(eventType, data.BulkFree > 0),
+		Data:   data,
 	}
 }
 
