@@ -126,14 +126,14 @@ func newOpenAPIEngine() *fuego.Engine {
 				WithType("apiKey").
 				WithIn("header").
 				WithName("Authorization").
-				WithDescription("System access token for dashboard API routes. Must be paired with New-Api-User header."),
+				WithDescription("System access token for dashboard API routes."),
 		},
 		"newApiUser": &openapi3.SecuritySchemeRef{
 			Value: openapi3.NewSecurityScheme().
 				WithType("apiKey").
 				WithIn("header").
 				WithName("New-Api-User").
-				WithDescription("User ID header. Required together with the access token or session cookie for dashboard API routes."),
+				WithDescription("User ID header sent by older clients. The account comes from the access token or session cookie, so it is ignored."),
 		},
 		"sessionAuth": &openapi3.SecuritySchemeRef{
 			Value: openapi3.NewSecurityScheme().
