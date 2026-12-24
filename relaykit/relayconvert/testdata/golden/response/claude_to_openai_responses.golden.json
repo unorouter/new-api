@@ -57,9 +57,7 @@
         "input_tokens": 10,
         "cache_creation_input_tokens": 2,
         "cache_read_input_tokens": 3,
-        "output_tokens": 5,
-        "claude_cache_creation_5_m_tokens": 0,
-        "claude_cache_creation_1_h_tokens": 0
+        "output_tokens": 5
       }
     },
     "prompt_tokens_details": {
@@ -90,8 +88,7 @@
       "image_tokens": 0,
       "reasoning_tokens": 0
     },
-    "claude_cache_creation_5_m_tokens": 2,
-    "claude_cache_creation_1_h_tokens": 0
+    "claude_cache_creation_5_m_tokens": 2
   },
   "user": null,
   "metadata": null

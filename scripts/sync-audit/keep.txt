@@ -213,3 +213,4 @@ service/group.go :: func withoutBlockedGroups
 middleware/distributor.go :: constant.ContextKeyTokenBlockedGroups, blocked
 service/channel_select.go :: slices.Contains(RequestBlockedGroups(param.Ctx), param.TokenGroup)
 controller/token.go :: previous[m].Exclude
+relaykit/dto/openai_response.go :: claude_cache_creation_5_m_tokens,omitempty

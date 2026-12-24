@@ -30,9 +30,7 @@
             "input_tokens": 4,
             "cache_creation_input_tokens": 0,
             "cache_read_input_tokens": 0,
-            "output_tokens": 0,
-            "claude_cache_creation_5_m_tokens": 0,
-            "claude_cache_creation_1_h_tokens": 0
+            "output_tokens": 0
           }
         },
         "prompt_tokens_details": {
@@ -49,9 +47,7 @@
         },
         "input_tokens": 4,
         "output_tokens": 0,
-        "input_tokens_details": null,
-        "claude_cache_creation_5_m_tokens": 0,
-        "claude_cache_creation_1_h_tokens": 0
+        "input_tokens_details": null
       }
     },
     {
@@ -117,9 +113,7 @@
             "input_tokens": 0,
             "cache_creation_input_tokens": 0,
             "cache_read_input_tokens": 0,
-            "output_tokens": 2,
-            "claude_cache_creation_5_m_tokens": 0,
-            "claude_cache_creation_1_h_tokens": 0
+            "output_tokens": 2
           }
         },
         "prompt_tokens_details": {
@@ -136,9 +130,7 @@
         },
         "input_tokens": 0,
         "output_tokens": 0,
-        "input_tokens_details": null,
-        "claude_cache_creation_5_m_tokens": 0,
-        "claude_cache_creation_1_h_tokens": 0
+        "input_tokens_details": null
       }
     }
   ],
@@ -155,9 +147,7 @@
         "input_tokens": 0,
         "cache_creation_input_tokens": 0,
         "cache_read_input_tokens": 0,
-        "output_tokens": 2,
-        "claude_cache_creation_5_m_tokens": 0,
-        "claude_cache_creation_1_h_tokens": 0
+        "output_tokens": 2
       }
     },
     "prompt_tokens_details": {
@@ -174,8 +164,6 @@
     },
     "input_tokens": 0,
     "output_tokens": 0,
-    "input_tokens_details": null,
-    "claude_cache_creation_5_m_tokens": 0,
-    "claude_cache_creation_1_h_tokens": 0
+    "input_tokens_details": null
   }
 }
