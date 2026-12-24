@@ -172,6 +172,12 @@ func cfTTSHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respon
 	}
 	service.CloseResponseBodyGracefully(resp)
 
+	// Aura answers with the audio itself instead of base64 in JSON.
+	if contentType := resp.Header.Get("Content-Type"); strings.HasPrefix(contentType, "audio/") {
+		c.Data(http.StatusOK, contentType, responseBody)
+		return nil, &dto.Usage{PromptTokens: info.GetEstimatePromptTokens()}
+	}
+
 	var cfResp CfTTSResponse
 	if err := common.Unmarshal(responseBody, &cfResp); err != nil {
 		return types.NewError(err, types.ErrorCodeBadResponseBody), nil

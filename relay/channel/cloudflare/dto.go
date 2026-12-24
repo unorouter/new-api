@@ -27,6 +27,13 @@ type CfTTSRequest struct {
 	Lang   string `json:"lang,omitempty"`
 }
 
+// CfAuraRequest is the text-to-speech body of Deepgram's Aura models, which
+// refuse melotts' prompt field.
+type CfAuraRequest struct {
+	Text    string `json:"text"`
+	Speaker string `json:"speaker,omitempty"`
+}
+
 // CfTTSResponse holds the base64-encoded audio (WAV) returned by melotts.
 type CfTTSResponse struct {
 	Result CfTTSResult `json:"result"`

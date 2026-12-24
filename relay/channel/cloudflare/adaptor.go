@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,6 +23,9 @@ import (
 
 type Adaptor struct {
 }
+
+// Clients send these by default, and Aura refuses a speaker it does not know.
+var openAIVoices = []string{"alloy", "ash", "ballad", "cedar", "coral", "echo", "fable", "marin", "nova", "onyx", "sage", "shimmer", "verse"}
 
 func (a *Adaptor) ConvertGeminiRequest(*gin.Context, *relaycommon.RelayInfo, *dto.GeminiChatRequest) (any, error) {
 	//TODO implement me
@@ -97,6 +101,17 @@ func (a *Adaptor) ConvertAudioRequest(c *gin.Context, info *relaycommon.RelayInf
 	// TTS (text-to-speech): Workers AI takes a native {prompt, lang} JSON body,
 	// not the OpenAI /audio/speech shape. melotts etc. return base64 WAV.
 	if info.RelayMode == constant.RelayModeAudioSpeech {
+		if strings.Contains(info.UpstreamModelName, "/aura-") {
+			auraReq := CfAuraRequest{Text: request.Input}
+			if !slices.Contains(openAIVoices, request.Voice) {
+				auraReq.Speaker = request.Voice
+			}
+			body, err := common.Marshal(auraReq)
+			if err != nil {
+				return nil, err
+			}
+			return bytes.NewReader(body), nil
+		}
 		lang := "en"
 		if l := request.Language; len(l) > 0 {
 			var parsed string
