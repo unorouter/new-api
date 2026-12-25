@@ -98,7 +98,7 @@ func SetApiRouter(router *gin.Engine, engine *fuego.Engine) {
 		// GET is the external frontend's (BFF) entry, POST the built-in one. Both
 		// challenge anonymous callers: this is where a new OAuth account starts.
 		oauthState := dto.NewRouter(engine, apiRouter.Group("", middleware.CORS(), middleware.CriticalRateLimit(), middleware.DisableCache(), middleware.TryUserAuthLenient(), middleware.TurnstileCheckAnonymous()), "OAuth", secPublic())
-		dto.GetP(oauthState, "/oauth/state", controller.GenerateOAuthCodeQuery, dto.TurnstileQuery())
+		dto.GetP(oauthState, "/oauth/state", controller.GenerateOAuthCodeQuery, dto.GinResp[dto.Response[string]](), dto.TurnstileQuery())
 		oauthState.GinPost("/oauth/state", controller.GenerateOAuthCode, dto.GinResp[dto.ApiResponse](), dto.TurnstileQuery())
 		dto.PostB(oauthCritical, "/oauth/exchange", controller.ExchangeOAuthCode)
 		// Binding an email to the CURRENT account, so it needs the caller

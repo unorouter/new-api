@@ -82,7 +82,8 @@ func GenerateOAuthCode(c *gin.Context) {
 // GenerateOAuthCodeQuery is the external frontend's entry (GET, query params).
 // It answers the bare state string in data, which is what the BFF unwraps, and
 // carries redirect_uri so the callback can send the browser back cross-domain.
-func GenerateOAuthCodeQuery(c fuego.ContextWithParams[dto.GenerateOAuthCodeParams]) (*dto.Response[string], error) {
+// It returns any because only an untyped nil keeps fuego from writing a second body.
+func GenerateOAuthCodeQuery(c fuego.ContextWithParams[dto.GenerateOAuthCodeParams]) (any, error) {
 	ginCtx := dto.GinCtx(c)
 	p, _ := dto.ParseParams[dto.GenerateOAuthCodeParams](c)
 	intent := strings.TrimSpace(p.Intent)
