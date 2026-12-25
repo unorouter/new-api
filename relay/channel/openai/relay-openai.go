@@ -540,7 +540,7 @@ func emptyResponseMessage(contentFiltered bool) string {
 	if contentFiltered {
 		return "the upstream provider blocked this content and returned nothing. The request has already been failed over to any other provider serving this model"
 	}
-	return "the upstream provider returned an empty reply. The request has already been failed over to any other provider serving this model; retrying usually clears it"
+	return "the upstream provider returned an empty reply. The request has already been failed over to any other provider serving this model. Retry once. If it keeps happening, a content filter is probably blocking this chat, so edit the last messages or try another model"
 }
 
 // emptyResponseDisableOption returns ErrOptionWithSkipDisable while the channel is
