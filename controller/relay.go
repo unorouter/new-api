@@ -1401,8 +1401,9 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 			service.RecordLanePromptCap(channelError.ChannelId, relayInfo.GetEstimatePromptTokens())
 		}
 		if class.Window > 0 {
-			service.CoolLaneFor(channelError.ChannelId, class.Window)
-			logger.LogInfo(c, fmt.Sprintf("channel-guard: lane #%d (%s) sits out %s: %s", channelError.ChannelId, channelError.ChannelName, class.Window, common.LocalLogPreview(err.Error())))
+			window := service.UpstreamWindow(class, err.Error())
+			service.CoolLaneFor(channelError.ChannelId, window)
+			logger.LogInfo(c, fmt.Sprintf("channel-guard: lane #%d (%s) sits out %s: %s", channelError.ChannelId, channelError.ChannelName, window, common.LocalLogPreview(err.Error())))
 		}
 		if class.Provider {
 			host := service.UpstreamHostOf(c.GetString(string(constant.ContextKeyChannelBaseUrl)))
@@ -1789,7 +1790,17 @@ func taskReportError(taskErr *taskdto.TaskError) *types.NewAPIError {
 // come from c.Request.Context: native task endpoints use the client context,
 // while the Responses bridge supplies an independently bounded context.
 func executeTaskSubmission(c *gin.Context, relayInfo *relaycommon.RelayInfo) (*taskSubmissionOutcome, *taskdto.TaskError) {
-	return executeTaskSubmissionWith(c, relayInfo, relay.RelayTaskSubmit)
+	if !IsImageTaskChannel(common.GetContextKeyInt(c, constant.ContextKeyChannelType)) {
+		return executeTaskSubmissionWith(c, relayInfo, relay.RelayTaskSubmit)
+	}
+	if refusal := service.ImagePromptRefusal(c, relayInfo.UserId); refusal != nil {
+		return nil, service.TaskErrorWrapperLocal(refusal, string(types.ErrorCodeInvalidRequest), http.StatusBadRequest)
+	}
+	outcome, taskErr := executeTaskSubmissionWith(c, relayInfo, relay.RelayTaskSubmit)
+	if taskErr != nil {
+		service.RecordImagePromptRejection(c, relayInfo.UserId, taskErr.Message)
+	}
+	return outcome, taskErr
 }
 
 type taskSubmitAttempt func(*gin.Context, *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *taskdto.TaskError)

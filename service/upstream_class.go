@@ -255,8 +255,10 @@ var upstreamRules = []upstreamRule{
 	// A free key capped per hour across all its free ids (a 403) disabled six of
 	// eight lanes within minutes of their first sync (2026-09-26). Markers from
 	// QUARTER_HOUR_WINDOW_MARKERS.
-	// An image horde puts an address into timeout for a few minutes after a burst;
-	// every request until then is refused, and the lane is fine afterwards.
+	// An image horde's filter answer. Asking again lengthens the timeout of our address.
+	{markers: []string{"this prompt appears to violate our terms of service", "to prevent generation of unethical images"}, class: UpstreamClass{Known: true, Failover: false, Count: CountNone}, userMessage: "The provider of this image model rejected this prompt under its content rules. Please do not send it again. These image models are paused for you for up to 24 hours, other image models still work."},
+	// An image horde puts an address into timeout after rejected prompts and says for how
+	// long (UpstreamWindow reads it). Each server has its own address and its own clock.
 	{markers: []string{"due to abuse prevention, your ip address has been put into timeout"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone, Window: 5 * time.Minute}, userMessage: providerFullMessage},
 	// Our own proxy shards announce an exhausted hourly allowance this way.
 	{markers: []string{"shard exit at rph limit", "sign up for free to continue"}, class: UpstreamClass{Known: true, Failover: true, Count: CountNone, Window: 15 * time.Minute}, userMessage: "This model is at its provider's hourly limit right now. Nothing is used up on your side. Retry and another provider will take it."},
@@ -525,7 +527,7 @@ func IsUnreadUpstreamError(err *types.NewAPIError) bool {
 
 // A rule whose sentence blames the request (its size, a parameter, its content)
 // describes the caller's prompt, so a run of them says nothing about the lane.
-var requestFaultSentences = []string{"content grounds", "safety policy", "content filter", "only accepts coding requests", "parameter", "longer than", "length of a single message", "requests this large", "number of turns", "number of messages", "part of your request", "file attachments", "chat completions endpoint", "empty prompt", "output budget"}
+var requestFaultSentences = []string{"rejected this prompt under its content rules", "content grounds", "safety policy", "content filter", "only accepts coding requests", "parameter", "longer than", "length of a single message", "requests this large", "number of turns", "number of messages", "part of your request", "file attachments", "chat completions endpoint", "empty prompt", "output budget"}
 
 // CountsTowardDeadLane reports an upstream failure that says something about the
 // lane rather than the request, the case the dead lane streak in the channel guard
