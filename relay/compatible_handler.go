@@ -106,6 +106,13 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 		return types.NewError(fmt.Errorf("failed to copy request to GeneralOpenAIRequest: %w", err), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 	}
 
+	// PROD-ONLY (fork): Janitor and SillyTavern send 0 for "no limit", which strict upstreams refuse.
+	for _, field := range []**uint{&request.MaxTokens, &request.MaxCompletionTokens} {
+		if *field != nil && **field == 0 {
+			*field = nil
+		}
+	}
+
 	if request.WebSearchOptions != nil {
 		c.Set("chat_completion_web_search_context_size", request.WebSearchOptions.SearchContextSize)
 	}

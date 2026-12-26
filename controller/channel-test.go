@@ -1369,6 +1369,11 @@ func testChannelForCycle(ctx context.Context, channel *model.Channel, testUserID
 	// image-only channels still get a testable model via pickAutoTestModel.
 	testModel := pickAutoTestModel(channel)
 	if testModel == "" {
+		// PROD-ONLY (fork): no probe exists for speech, so a lane its daily allowance took down returns once that resets.
+		if service.ShouldEnableChannel(nil, channel.Status) && dailyAllocationRenewed(channel, time.Now()) {
+			service.EnableChannel(channel.Id, "", channel.Name, model.WithChannelStatusTrigger(model.ChannelStatusTriggerScheduledTest))
+			summary.Enabled++
+		}
 		return summary
 	}
 	isChannelEnabled := channel.Status == common.ChannelStatusEnabled
@@ -1886,6 +1891,17 @@ var nonTextModelKeywords = []string{
 	"video", "sora", "kling", "veo", "vidu", "jimeng", "-i2v", "-t2v", "-i2i", "-t2i", "-i2v-", "-t2v-",
 	"-r2v", "-vace", "-animate", "wan2.", "wanx", "hailuo", "happyhorse", // PROD-ONLY (fork): native-task media families
 	"tts", "whisper", "audio", "speech", "transcribe", "suno", "music",
+	"aura-", "melotts", "nova-3:", // PROD-ONLY (fork): Workers AI speech models
+}
+
+// dailyAllocationRenewed reports whether the free daily allocation that disabled
+// the channel has reset since. Workers AI resets it at 00:00 UTC.
+func dailyAllocationRenewed(channel *model.Channel, now time.Time) bool {
+	info := channel.GetOtherInfo()
+	reason, _ := info["status_reason"].(string)
+	disabledAt, _ := info["status_time"].(float64)
+	return strings.Contains(strings.ToLower(reason), "used up your daily free allocation of") &&
+		int64(disabledAt) < now.UTC().Truncate(24*time.Hour).Unix()
 }
 
 // Embedding models testChannel can probe cheaply via /v1/embeddings. Free channels
