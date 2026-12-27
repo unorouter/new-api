@@ -237,7 +237,7 @@ func RequestCreemPay(c fuego.ContextWithBody[dto.CreemPayRequest]) (*dto.Respons
 	affiliateCode := creemCheckoutAffiliate(user, req.AffiliateCode, req.AffiliatePaidClick)
 
 	// 创建支付链接，传入用户邮箱
-	checkoutUrl, affiliateAccepted, err := genCreemLink(referenceId, selectedProduct, user.Email, user.Username, customPriceCents, affiliateCode)
+	checkoutUrl, affiliateAccepted, err := genCreemLink(referenceId, selectedProduct, user, customPriceCents, affiliateCode)
 	if err != nil {
 		log.Printf("failed to get Creem payment link: %s", err.Error())
 		return dto.Fail[dto.CreemPayData]("Failed to start payment")
@@ -792,17 +792,20 @@ func forgetCreemAffiliate(userId int, reason string) {
 // genCreemLink creates a Creem checkout. A rejected affiliate code never blocks
 // a payment: the checkout is retried once without it, and the bool reports
 // whether the code was accepted.
-func genCreemLink(referenceId string, product *dto.CreemProduct, email string, username string, customPriceCents int, affiliateCode string) (string, bool, error) {
-	checkoutUrl, status, err := postCreemCheckout(referenceId, product, email, username, customPriceCents, affiliateCode)
+func genCreemLink(referenceId string, product *dto.CreemProduct, user *model.User, customPriceCents int, affiliateCode string) (string, bool, error) {
+	checkoutUrl, status, err := postCreemCheckout(referenceId, product, user, customPriceCents, affiliateCode)
 	if err == nil || affiliateCode == "" || status != http.StatusBadRequest {
 		return checkoutUrl, err == nil && affiliateCode != "", err
 	}
 	log.Printf("Creem rejected affiliate code %q for order %s, retrying without it", affiliateCode, referenceId)
-	checkoutUrl, _, err = postCreemCheckout(referenceId, product, email, username, customPriceCents, "")
+	checkoutUrl, _, err = postCreemCheckout(referenceId, product, user, customPriceCents, "")
 	return checkoutUrl, false, err
 }
 
-func postCreemCheckout(referenceId string, product *dto.CreemProduct, email string, username string, customPriceCents int, affiliateCode string) (string, int, error) {
+// Creem requires a full name, so a display name that reads like one is prefilled.
+var fullNameShape = regexp.MustCompile(`^[\p{L}.'-]+( [\p{L}.'-]+)+$`)
+
+func postCreemCheckout(referenceId string, product *dto.CreemProduct, user *model.User, customPriceCents int, affiliateCode string) (string, int, error) {
 	if setting.CreemApiKey == "" {
 		return "", 0, fmt.Errorf("Creem API key not configured")
 	}
@@ -819,7 +822,7 @@ func postCreemCheckout(referenceId string, product *dto.CreemProduct, email stri
 		ProductId: product.ProductId,
 		RequestId: referenceId,
 		Metadata: map[string]string{
-			"username":     username,
+			"username":     user.Username,
 			"reference_id": referenceId,
 			"product_name": product.Name,
 			"quota":        fmt.Sprintf("%d", product.Quota),
@@ -828,8 +831,11 @@ func postCreemCheckout(referenceId string, product *dto.CreemProduct, email stri
 	if customPriceCents > 0 {
 		requestData.CustomPrice = customPriceCents
 	}
-	if email != "" {
-		requestData.Customer = &dto.CreemCustomer{Email: email}
+	if user.Email != "" {
+		requestData.Customer = &dto.CreemCustomer{Email: user.Email}
+		if fullNameShape.MatchString(user.DisplayName) {
+			requestData.Customer.Name = user.DisplayName
+		}
 	}
 	requestData.AffiliateCode = affiliateCode
 
@@ -849,7 +855,7 @@ func postCreemCheckout(referenceId string, product *dto.CreemProduct, email stri
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("x-api-key", setting.CreemApiKey)
 
-	log.Printf("sending Creem payment request - URL: %s, ProductID: %s, UserEmail: %s, OrderNo: %s", apiUrl, product.ProductId, email, referenceId)
+	log.Printf("sending Creem payment request - URL: %s, ProductID: %s, UserEmail: %s, OrderNo: %s", apiUrl, product.ProductId, user.Email, referenceId)
 
 	// 发送请求
 	// fetch-ok: fixed payment provider host

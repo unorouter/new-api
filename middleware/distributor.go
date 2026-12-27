@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -865,9 +866,15 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 	if strings.HasPrefix(c.Request.URL.Path, "/v1/responses/compact") && modelRequest.Model != "" {
 		modelRequest.Model = ratio_setting.WithCompactModelSuffix(modelRequest.Model)
 	}
+	// The message must not repeat the value: errors and model names end up in the logs.
+	if apiKeyShape.MatchString(modelRequest.Model) {
+		return nil, false, errors.New("the model field contains an API key, not a model name. Put the key into the API key field of your app and a model name into the model field, for example free-auto")
+	}
 	modelRequest.Model = normalizeContext1MSuffix(modelRequest.Model)
 	return &modelRequest, shouldSelectChannel, nil
 }
+
+var apiKeyShape = regexp.MustCompile(`^(Bearer\s+)?(sk-[A-Za-z0-9_-]{28,}|(gsk|hf|xai|nvapi|pplx)[-_][A-Za-z0-9_]{28,}|AIza[A-Za-z0-9_-]{30,})$`)
 
 // context1MSuffix is published lowercase (model ids are lowercased at sync), but
 // Anthropic documents the window as "1M" so clients configure it that way. Match

@@ -393,6 +393,14 @@ func (s *BillingSession) syncRelayInfo() {
 // NewBillingSession 工厂 — 根据计费偏好创建会话并处理回退
 // ---------------------------------------------------------------------------
 
+// topUpLinkText is the operator's top-up page in brackets, or nothing when none is set.
+func topUpLinkText() string {
+	if common.TopUpLink == "" {
+		return ""
+	}
+	return " (" + common.TopUpLink + ")"
+}
+
 // NewBillingSession 根据用户计费偏好创建 BillingSession，处理 subscription_first / wallet_first 的回退。
 func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preConsumedQuota int) (*BillingSession, *types.NewAPIError) {
 	if relayInfo == nil {
@@ -415,18 +423,18 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 		if userQuota <= 0 && requestChargesQuota(c, relayInfo) {
 			if cameFromFreeFailover(c, relayInfo) {
 				return nil, types.NewErrorWithStatusCode(
-					fmt.Errorf("This model is busy right now (the free providers hit their rate limit) and your balance is empty (remaining: %s), so no paid provider can take over. Add credit to use the paid providers, or try again in a little while.", logger.FormatQuota(userQuota)),
+					fmt.Errorf("This model is busy right now (the free providers hit their rate limit) and your balance is empty (remaining: %s), so no paid provider can take over. Add credit%s to use the paid providers, or try again in a little while.", logger.FormatQuota(userQuota), topUpLinkText()),
 					types.ErrorCodeInsufficientUserQuota, http.StatusForbidden,
 					types.ErrOptionWithSkipRetry())
 			}
 			if afterSubscription {
 				return nil, types.NewErrorWithStatusCode(
-					fmt.Errorf("Your subscription allowance for this period is used up and your wallet balance is empty (remaining: %s). Add credit to keep going now, or wait for the plan to renew. Free models still work.", logger.FormatQuota(userQuota)),
+					fmt.Errorf("Your subscription allowance for this period is used up and your wallet balance is empty (remaining: %s). Add credit%s to keep going now, or wait for the plan to renew. Free models still work.", logger.FormatQuota(userQuota), topUpLinkText()),
 					types.ErrorCodeInsufficientUserQuota, http.StatusForbidden,
 					types.ErrOptionWithSkipRetry())
 			}
 			return nil, types.NewErrorWithStatusCode(
-				fmt.Errorf("Your balance is empty (remaining: %s), so this paid model cannot run. This is a billing problem, not a busy provider: add credit, or switch to a free model. Retrying will not change it.", logger.FormatQuota(userQuota)),
+				fmt.Errorf("Your balance is empty (remaining: %s), so this paid model cannot run. This is a billing problem, not a busy provider: add credit%s, or switch to a free model. Retrying will not change it.", logger.FormatQuota(userQuota), topUpLinkText()),
 				types.ErrorCodeInsufficientUserQuota, http.StatusForbidden,
 				types.ErrOptionWithSkipRetry())
 		}
