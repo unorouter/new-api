@@ -142,23 +142,26 @@ func GetLogByRequestId(requestId string) (*Log, error) {
 	if requestId == "" {
 		return nil, nil
 	}
-	// A retried request writes an error row per failed attempt next to its one
-	// consume row, so the billed row is picked here rather than whichever came first.
+	// A retried request writes an error row per failed attempt before its one
+	// consume row lands, so error rows alone mean "not logged yet" to the caller.
 	var logs []*Log
 	err := LOG_DB.Where("logs.request_id = ?", requestId).Limit(20).Find(&logs).Error
 	if err != nil {
 		common.SysError("failed to get log by request id: " + err.Error())
 		return nil, errors.New("failed to query log")
 	}
-	if len(logs) == 0 {
-		return nil, nil
-	}
-	pick := logs[0]
+	var pick *Log
 	for _, l := range logs {
 		if l.Type == LogTypeConsume {
 			pick = l
 			break
 		}
+		if pick == nil && l.Type != LogTypeError {
+			pick = l
+		}
+	}
+	if pick == nil {
+		return nil, nil
 	}
 	populateChannelNames([]*Log{pick})
 	return pick, nil
