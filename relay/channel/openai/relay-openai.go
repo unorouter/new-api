@@ -117,34 +117,15 @@ func stripUpstreamCost(data string) string {
 	return data
 }
 
-// normalizeStreamChoices makes an upstream's OpenAI stream chunk read the way
-// clients expect. It strips per-choice fields some upstreams add (an empty legacy
-// function_call on the last chunk of a text reply, a Mistral-hosted seller's
-// response_error report and stray delta.index), and flattens a delta.content sent
-// as typed parts: on high reasoning that seller streams its thinking as
-// [{"type":"thinking","thinking":[{"type":"text","text":...}]}] inside content.
-// Janitor and most chat clients treat content as a string and crash on the array
-// ("n.map is not a function"), so text parts become content and thinking parts
-// become reasoning_content.
-func normalizeStreamChoices(data string) string {
+// flattenTypedContent turns content sent as typed parts into plain strings. Mistral
+// puts its thinking inside content as
+// [{"type":"thinking","thinking":[{"type":"text","text":...}]}], and our DTOs and most
+// chat clients treat content as a string ("n.map is not a function"), so text parts
+// become content and thinking parts become reasoning_content. field is "delta" for a
+// stream chunk and "message" for a full reply.
+func flattenTypedContent(data string, field string) string {
 	for i, choice := range gjson.Get(data, "choices").Array() {
-		var paths []string
-		call := choice.Get("delta.function_call")
-		if call.Exists() && call.Get("name").String() == "" && call.Get("arguments").String() == "" {
-			paths = append(paths, fmt.Sprintf("choices.%d.delta.function_call", i))
-		}
-		if choice.Get("response_error").Exists() {
-			paths = append(paths, fmt.Sprintf("choices.%d.response_error", i))
-		}
-		if choice.Get("delta.index").Exists() {
-			paths = append(paths, fmt.Sprintf("choices.%d.delta.index", i))
-		}
-		for _, path := range paths {
-			if stripped, err := ojson.Delete(data, path); err == nil {
-				data = stripped
-			}
-		}
-		content := choice.Get("delta.content")
+		content := choice.Get(field + ".content")
 		if !content.IsArray() {
 			continue
 		}
@@ -164,14 +145,40 @@ func normalizeStreamChoices(data string) string {
 				}
 			}
 		}
-		delta := fmt.Sprintf("choices.%d.delta", i)
-		if flattened, err := ojson.Set(data, delta+".content", text.String()); err == nil {
+		target := fmt.Sprintf("choices.%d.%s", i, field)
+		if flattened, err := ojson.Set(data, target+".content", text.String()); err == nil {
 			data = flattened
 		}
 		if thinking.Len() > 0 {
-			reasoning := choice.Get("delta.reasoning_content").String() + thinking.String()
-			if withReasoning, err := ojson.Set(data, delta+".reasoning_content", reasoning); err == nil {
+			reasoning := choice.Get(field+".reasoning_content").String() + thinking.String()
+			if withReasoning, err := ojson.Set(data, target+".reasoning_content", reasoning); err == nil {
 				data = withReasoning
+			}
+		}
+	}
+	return data
+}
+
+// normalizeStreamChoices makes an upstream's OpenAI stream chunk read the way
+// clients expect. It strips per-choice fields some upstreams add (an empty legacy
+// function_call on the last chunk of a text reply, a Mistral-hosted seller's
+// response_error report and stray delta.index).
+func normalizeStreamChoices(data string) string {
+	for i, choice := range gjson.Get(data, "choices").Array() {
+		var paths []string
+		call := choice.Get("delta.function_call")
+		if call.Exists() && call.Get("name").String() == "" && call.Get("arguments").String() == "" {
+			paths = append(paths, fmt.Sprintf("choices.%d.delta.function_call", i))
+		}
+		if choice.Get("response_error").Exists() {
+			paths = append(paths, fmt.Sprintf("choices.%d.response_error", i))
+		}
+		if choice.Get("delta.index").Exists() {
+			paths = append(paths, fmt.Sprintf("choices.%d.delta.index", i))
+		}
+		for _, path := range paths {
+			if stripped, err := ojson.Delete(data, path); err == nil {
+				data = stripped
 			}
 		}
 	}
@@ -387,6 +394,8 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 				sr.Stop(errors.New("upstream timeout guard"))
 				return
 			}
+
+			data = flattenTypedContent(data, "delta")
 
 			// 保留倒数第二个stream data；部分兼容网关把完整usage放在倒数第二个事件
 			if lastStreamData != "" {
@@ -710,6 +719,8 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 			return nil, types.NewOpenAIError(fmt.Errorf("openrouter response success=false"), types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 		}
 	}
+
+	responseBody = []byte(flattenTypedContent(string(responseBody), "message"))
 
 	err = common.Unmarshal(responseBody, &simpleResponse)
 	if err != nil {
