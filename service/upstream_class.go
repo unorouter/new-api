@@ -724,6 +724,17 @@ func IsFreeCapacityFailure(err *types.NewAPIError) bool {
 	return false
 }
 
+const freePrepayPromptFloor = 10_000
+
+// IsFreePrepayRefusal reports a free model's upstream refusing a long prompt
+// because it reserves credit by prompt size and our balance there is zero.
+// Shorter prompts still pass, so the lane is healthy.
+func IsFreePrepayRefusal(modelName string, promptTokens int, err *types.NewAPIError) bool {
+	return err != nil && promptTokens >= freePrepayPromptFloor &&
+		strings.HasSuffix(strings.ToLower(modelName), ":free") &&
+		strings.Contains(err.Error(), "用户额度不足")
+}
+
 // IsCallerFault reports an error only the caller can fix, which no other lane changes.
 func IsCallerFault(err *types.NewAPIError) bool {
 	if err == nil {

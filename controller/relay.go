@@ -1370,6 +1370,10 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 	if service.IsCredentialFault(err) {
 		class = service.UpstreamClass{}
 	}
+	if relayInfo != nil && service.IsFreePrepayRefusal(relayInfo.OriginModelName, relayInfo.GetEstimatePromptTokens(), err) {
+		class = service.UpstreamClass{Known: true, Failover: true, Count: service.CountNone, ContextCap: true}
+		shouldDisable = false
+	}
 	// A CountNone class means "not an instant fault", not "never a fault": it governs
 	// failover and cooldown, and must not veto the operator's disable policy. Holding
 	// it to the rate gate alone is what setting/operation_setting/operation_setting.go
