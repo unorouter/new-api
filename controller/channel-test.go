@@ -736,7 +736,8 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 			newAPIError: types.NewOpenAIError(downgradeErr, types.ErrorCodeBadResponseBody, http.StatusBadGateway),
 		}
 	}
-	if operation_setting.GetMonitorSetting().DisableOnEmptyResponse && isEmptyTestResponseBody(respBody, isStream) {
+	if operation_setting.GetMonitorSetting().DisableOnEmptyResponse && isEmptyTestResponseBody(respBody, isStream) &&
+		!tinyProbeCutShort(request, respBody, isStream) {
 		emptyErr := errors.New("channel: empty response (upstream returned 200 with no content)")
 		return testResult{
 			context:     c,
@@ -958,6 +959,28 @@ func isEmptyTestResponseBody(respBody []byte, isStream bool) bool {
 	return sawChatChunk
 }
 
+const tinyProbeMaxTokens uint = 16
+
+// tinyProbeCutShort: a reasoning model we do not know as one spends the tiny
+// budget on thinking, which says nothing about the lane. The 3000 token probe
+// still counts a cut off reply as empty.
+func tinyProbeCutShort(request relaydto.Request, respBody []byte, isStream bool) bool {
+	chat, ok := request.(*relaydto.GeneralOpenAIRequest)
+	if !ok || chat.MaxTokens == nil || *chat.MaxTokens > tinyProbeMaxTokens {
+		return false
+	}
+	if !isStream {
+		return ojson.GetBytes(respBody, "choices.0.finish_reason").String() == constant.FinishReasonLength
+	}
+	for _, line := range bytes.Split(respBody, []byte{'\n'}) {
+		payload := bytes.TrimSpace(bytes.TrimPrefix(bytes.TrimSpace(line), []byte("data:")))
+		if ojson.GetBytes(payload, "choices.0.finish_reason").String() == constant.FinishReasonLength {
+			return true
+		}
+	}
+	return false
+}
+
 func chatChoiceHasOutput(message ojson.Result, finishReason string) bool {
 	if !message.Exists() {
 		return false
@@ -1066,7 +1089,7 @@ func buildTestRequest(model string, endpointType string, channel *model.Channel,
 			return &relaydto.ClaudeRequest{
 				Model:     model,
 				Stream:    lo.ToPtr(isStream),
-				MaxTokens: lo.ToPtr(uint(reasoningProbeMaxTokens(model, 16))),
+				MaxTokens: lo.ToPtr(uint(reasoningProbeMaxTokens(model, tinyProbeMaxTokens))),
 				Messages: []relaydto.ClaudeMessage{
 					{
 						Role:    "user",
@@ -1096,7 +1119,7 @@ func buildTestRequest(model string, endpointType string, channel *model.Channel,
 						Content: "hi",
 					},
 				},
-				MaxTokens: lo.ToPtr(uint(reasoningProbeMaxTokens(model, 16))),
+				MaxTokens: lo.ToPtr(uint(reasoningProbeMaxTokens(model, tinyProbeMaxTokens))),
 			}
 			if isStream {
 				req.StreamOptions = &relaydto.StreamOptions{IncludeUsage: true}
@@ -1171,7 +1194,7 @@ func buildTestRequest(model string, endpointType string, channel *model.Channel,
 		// PROD-ONLY (fork): default-reasoning models (glm-5/deepseek-r1/qwen3/...)
 		// have no "thinking" in the name; without a bump their 16-token probe returns
 		// empty content and DisableOnEmptyResponse false-disables the channel.
-		testRequest.MaxTokens = lo.ToPtr(reasoningProbeMaxTokens(model, 16))
+		testRequest.MaxTokens = lo.ToPtr(reasoningProbeMaxTokens(model, tinyProbeMaxTokens))
 	}
 
 	return testRequest
