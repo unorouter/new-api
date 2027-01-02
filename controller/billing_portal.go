@@ -79,13 +79,13 @@ func GetBillingPortal(c fuego.ContextNoBody) (*dto.Response[dto.BillingPortalDat
 func latestPaymentMethod(userId int) string {
 	var sub model.SubscriptionOrder
 	subOk := model.DB.
-		Where("user_id = ? AND status = ?", userId, "paid").
+		Where("user_id = ? AND status = ?", userId, common.TopUpStatusSuccess).
 		Order("complete_time DESC").
 		First(&sub).Error == nil
 
 	var topup model.TopUp
 	topupOk := model.DB.
-		Where("user_id = ? AND status = ?", userId, "success").
+		Where("user_id = ? AND status = ?", userId, common.TopUpStatusSuccess).
 		Order("complete_time DESC").
 		First(&topup).Error == nil
 

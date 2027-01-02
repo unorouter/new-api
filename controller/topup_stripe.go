@@ -374,6 +374,9 @@ func fulfillOrder(ctx context.Context, event stripe.Event, referenceId string, c
 	if err := model.CompleteSubscriptionOrder(referenceId, common.GetJsonString(payload), model.PaymentProviderStripe, ""); err == nil {
 		logger.LogInfo(ctx, fmt.Sprintf("Stripe subscription order processed successfully trade_no=%s event_type=%s client_ip=%s", referenceId, string(event.Type), callerIp))
 		persistStripeInvoiceUrl(ctx, event, referenceId)
+		if err := model.SetStripeCustomerForSubscriptionOrder(referenceId, customerId); err != nil {
+			logger.LogError(ctx, fmt.Sprintf("Stripe failed to record customer trade_no=%s error=%q", referenceId, err.Error()))
+		}
 		return
 	} else if err != nil && !errors.Is(err, model.ErrSubscriptionOrderNotFound) {
 		logger.LogError(ctx, fmt.Sprintf("Stripe subscription order processing failed trade_no=%s event_type=%s client_ip=%s error=%q", referenceId, string(event.Type), callerIp, err.Error()))

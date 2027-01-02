@@ -728,6 +728,19 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 	return nil
 }
 
+// SetStripeCustomerForSubscriptionOrder stores the customer on the buyer, the
+// billing portal and the dispute matching both look it up there.
+func SetStripeCustomerForSubscriptionOrder(tradeNo string, customerId string) error {
+	if tradeNo == "" || customerId == "" {
+		return nil
+	}
+	var order SubscriptionOrder
+	if err := DB.Select("user_id").Where("trade_no = ?", tradeNo).First(&order).Error; err != nil {
+		return err
+	}
+	return DB.Model(&User{}).Where("id = ?", order.UserId).Update("stripe_customer", customerId).Error
+}
+
 // upsertSubscriptionTopUpTx mirrors the paid order into the top_ups ledger and
 // returns that row's id. The id is what the referral commission must be keyed
 // on: its uniqueness key is (invitee_id, top_up_id, payment_method), so keying
